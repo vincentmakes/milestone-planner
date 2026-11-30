@@ -7,12 +7,27 @@
  * only what actually needs to change when restoring a snapshot (a link
  * created after the snapshot is removed on the server too, instead of
  * reappearing on the next refetch).
+ *
+ * Restoring a drag that moved by whole weekdays (`{ weekdayMove: true }`, the
+ * undo entry's marker): a card whose dates go back by an exact weekday
+ * translation is sent with `weekday_move`, so the server moves its booking
+ * segments (pending ones and open requests included, which undo never
+ * re-PUTs) back by weekdays, as the drag moved them, instead of clamping them
+ * to a card whose calendar length changed. The marker matters: a dialog edit
+ * that happens to be a weekday translation was fitted by calendar days, and
+ * its undo must be too.
  */
 import type { Project, Phase, Subphase, Dependency } from '@/types';
 import type { PendingUpdate } from './autoCalculation';
 import { isPendingAssignment } from '@/utils/kanbanCards';
 import { isUnlinkedBooking } from '@/utils/bookingSegments';
-import { toDateOnly } from '@/utils/date';
+import { daysBetweenDateStrings, toDateOnly } from '@/utils/date';
+import { isWorkingDay, shiftSpanByWeekdays, weekdaysBetween } from '@/utils/workingDays';
+
+export interface DiffOptions {
+  /** The change being restored was a drag by whole weekdays (the undo entry's marker). */
+  weekdayMove?: boolean;
+}
 
 /** Order-sensitive comparison; a missing list equals an empty one. */
 function sameDependencies(a: Dependency[] | undefined, b: Dependency[] | undefined): boolean {
@@ -51,21 +66,44 @@ function diffCardBookings(
   }
 }
 
+/**
+ * Whether a card's dates go from `prev` to `next` by exactly a non-zero
+ * weekday translation that changes its calendar length -- the case where the
+ * server's unflagged fit would clamp its segments instead of moving them.
+ * Every edge must be a Monday-to-Friday day (a weekend edge is no
+ * translation's image), and the shift must give `next` exactly.
+ */
+function isWeekdayTranslation(prev: Phase | Subphase, next: Phase | Subphase): boolean {
+  const ps = toDateOnly(prev.start_date);
+  const pe = toDateOnly(prev.end_date);
+  const ns = toDateOnly(next.start_date);
+  const ne = toDateOnly(next.end_date);
+  if (![ps, pe, ns, ne].every((day) => isWorkingDay(day, false))) return false;
+  if (daysBetweenDateStrings(ps, pe) === daysBetweenDateStrings(ns, ne)) return false;
+  const k = weekdaysBetween(ps, ns);
+  if (k === 0) return false;
+  const shifted = shiftSpanByWeekdays(ps, pe, k);
+  return shifted.start === ns && shifted.end === ne;
+}
+
 /** The update for a phase/subphase whose dates and/or links changed, or null. */
 function scheduleItemUpdate(
   type: 'phase' | 'subphase',
   prev: Phase | Subphase,
   next: Phase | Subphase,
+  options: DiffOptions,
 ): PendingUpdate | null {
   const datesChanged = prev.start_date !== next.start_date || prev.end_date !== next.end_date;
   const depsChanged = !sameDependencies(prev.dependencies, next.dependencies);
   if (!datesChanged && !depsChanged) return null;
+  const weekdayMove = datesChanged && !!options.weekdayMove && isWeekdayTranslation(prev, next);
   return {
     type,
     id: next.id,
     start_date: next.start_date,
     end_date: next.end_date,
     ...(depsChanged ? { dependencies: next.dependencies ?? [] } : {}),
+    ...(weekdayMove ? { weekday_move: true } : {}),
   };
 }
 
@@ -73,31 +111,36 @@ function diffSubphases(
   oldList: Subphase[],
   newList: Subphase[],
   updates: PendingUpdate[],
+  options: DiffOptions,
 ): void {
   const oldMap = new Map(oldList.map((s) => [s.id, s]));
   for (const next of newList) {
     const prev = oldMap.get(next.id);
-    const update = prev ? scheduleItemUpdate('subphase', prev, next) : null;
+    const update = prev ? scheduleItemUpdate('subphase', prev, next, options) : null;
     if (update) updates.push(update);
     if (prev) diffCardBookings('subphase', prev, next, updates);
     if (next.children?.length || prev?.children?.length) {
-      diffSubphases(prev?.children ?? [], next.children ?? [], updates);
+      diffSubphases(prev?.children ?? [], next.children ?? [], updates, options);
     }
   }
 }
 
-function diffPhases(oldList: Phase[], newList: Phase[], updates: PendingUpdate[]): void {
+function diffPhases(oldList: Phase[], newList: Phase[], updates: PendingUpdate[], options: DiffOptions): void {
   const oldMap = new Map(oldList.map((p) => [p.id, p]));
   for (const next of newList) {
     const prev = oldMap.get(next.id);
-    const update = prev ? scheduleItemUpdate('phase', prev, next) : null;
+    const update = prev ? scheduleItemUpdate('phase', prev, next, options) : null;
     if (update) updates.push(update);
     if (prev) diffCardBookings('phase', prev, next, updates);
-    diffSubphases(prev?.children ?? [], next.children ?? [], updates);
+    diffSubphases(prev?.children ?? [], next.children ?? [], updates, options);
   }
 }
 
-export function diffProjects(oldProjects: Project[], newProjects: Project[]): PendingUpdate[] {
+export function diffProjects(
+  oldProjects: Project[],
+  newProjects: Project[],
+  options: DiffOptions = {},
+): PendingUpdate[] {
   const updates: PendingUpdate[] = [];
   const oldMap = new Map(oldProjects.map((p) => [p.id, p]));
 
@@ -123,7 +166,7 @@ export function diffProjects(oldProjects: Project[], newProjects: Project[]): Pe
       });
     }
 
-    diffPhases(prev.phases ?? [], next.phases ?? [], updates);
+    diffPhases(prev.phases ?? [], next.phases ?? [], updates, options);
 
     // Project-level rows (card rows are diffed with their card above); a
     // pending row is a request awaiting approval, never re-PUT by undo.

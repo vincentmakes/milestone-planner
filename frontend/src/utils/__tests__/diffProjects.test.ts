@@ -225,3 +225,44 @@ describe('diffProjects card bookings: date formats', () => {
     ]);
   });
 });
+
+describe('diffProjects after a drag by whole weekdays (the weekends hidden)', () => {
+  // Monday 2 - Friday 6 March 2026 was dragged one column to Tuesday 3 - Monday 9
+  const dragged = () => project([phase(10, '2026-03-03', '2026-03-09', [], [sub(20, '2026-03-04', '2026-03-09')])]);
+  const before = () => project([phase(10, '2026-03-02', '2026-03-06', [], [sub(20, '2026-03-03', '2026-03-06')])]);
+
+  it('restores the cards with weekday_move, so the server moves their segments back by weekdays', () => {
+    expect(diffProjects([dragged()], [before()], { weekdayMove: true })).toEqual([
+      { type: 'phase', id: 10, start_date: '2026-03-02', end_date: '2026-03-06', weekday_move: true },
+      { type: 'subphase', id: 20, start_date: '2026-03-03', end_date: '2026-03-06', weekday_move: true },
+    ]);
+    // and redo the other way
+    expect(diffProjects([before()], [dragged()], { weekdayMove: true })[0]).toMatchObject({ weekday_move: true });
+  });
+
+  it('sends the flag on the card PUT', async () => {
+    vi.mocked(updatePhase).mockClear();
+    await savePendingUpdates(diffProjects([dragged()], [before()], { weekdayMove: true }));
+    expect(updatePhase).toHaveBeenCalledWith(10, { start_date: '2026-03-02', end_date: '2026-03-06', weekday_move: true });
+  });
+
+  it('never flags an entry that was no weekday drag, even for the same dates', () => {
+    const updates = diffProjects([dragged()], [before()]);
+    expect(updates.some((u) => 'weekday_move' in u)).toBe(false);
+    expect(diffProjects([dragged()], [before()], { weekdayMove: false }).some((u) => 'weekday_move' in u)).toBe(false);
+  });
+
+  it('flags no card that is not an exact weekday translation changing its calendar length', () => {
+    const tree = (start: string, end: string) => project([phase(10, start, end)]);
+    const flagged = (from: Project, to: Project) =>
+      diffProjects([from], [to], { weekdayMove: true }).some((u) => 'weekday_move' in u);
+    // A calendar translation (same length): the plain fit moves the segments already
+    expect(flagged(tree('2026-03-04', '2026-03-05'), tree('2026-03-02', '2026-03-03'))).toBe(false);
+    // A resize (start kept)
+    expect(flagged(tree('2026-03-02', '2026-03-10'), tree('2026-03-02', '2026-03-06'))).toBe(false);
+    // Weekdays kept but a different start-to-end shape (Monday-Friday back to Thursday-Friday)
+    expect(flagged(tree('2026-03-02', '2026-03-06'), tree('2026-02-26', '2026-02-27'))).toBe(false);
+    // A weekend edge is no weekday translation's image
+    expect(flagged(tree('2026-03-10', '2026-03-12'), tree('2026-03-07', '2026-03-11'))).toBe(false);
+  });
+});

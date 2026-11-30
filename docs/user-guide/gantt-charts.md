@@ -46,7 +46,9 @@ The strip follows the header [team filter](settings.md#team-filter): an event li
 
 ## Resource Panels
 
-People who can edit any project (administrators and superusers by default) and project managers (users who manage at least one project) can dock the **Staff & Calendar** or **Equipment** view directly below the Gantt chart from the **Panels** button in the header. The two panels are mutually exclusive — you can show one at a time. Drag the divider between the chart and the docked panel to resize each region.
+Everyone who may open the **Staff & Calendar** or the **Equipment** view (users and superusers by default) can dock it directly below the Gantt chart from the **Panels** button in the header; a role without one of the two [view permissions](settings.md#the-permission-matrix) is offered only the other panel. The two panels are mutually exclusive — you can show one at a time. Drag the divider between the chart and the docked panel to resize each region.
+
+Seeing a panel and booking from it are separate rights: dragging a person or a piece of equipment onto a project still needs the booking rights (project managers on their projects, people who may assign anyone or book equipment, and your own row for booking yourself).
 
 This is the fastest way to see scheduling and capacity together: changes you make in the Gantt are reflected in the panel below in real time.
 
@@ -199,10 +201,23 @@ The choice is yours alone: it is remembered per site in your browser, like the f
 
 The timeline supports direct manipulation (on projects you can edit; your own assignment bars on any project):
 
-- **Move a bar** — Drag left/right to change dates (phantom preview shows target position)
+- **Move a bar** — Drag left/right to change dates (phantom preview shows target position). The bar keeps its length; see [moving with the weekends hidden](#moving-with-the-weekends-hidden) below
 - **Resize a bar** — Drag left/right edge to extend or shorten duration
 - **Reorder phases** — Drag within the project panel to reorder
 - **Move a booking inside its phase** — an [unlinked booking](#bookings-on-phases-and-subphases) on a phase or subphase can be dragged and resized, but never past the phase's start or end
+
+### Moving with the weekends hidden
+
+When **Show Weekends** is off (Settings → General) and **Weekends are working days** is off too, the week and month views have no Saturday and Sunday columns, so a bar's width is the number of weekdays it covers. Dragging a bar there moves it by whole weekdays and keeps that number: a phase from Monday to Friday moved one column to the right runs from Tuesday to the following Monday — still five columns — instead of ending on a hidden Saturday.
+
+Everything that moves with the bar moves the same way: the phases and subphases of a moved project, the subphases of a moved phase, and their staff and equipment bookings each shift by the same number of weekdays and keep the weekdays they cover. The confirmation for a project says so (*Move project by +3 weekdays (Monday to Friday)?*).
+
+- A bar that starts or ends on a hidden weekend day is moved from where it is drawn: one starting on Saturday starts on the Monday after, plus the columns you moved it.
+- Weekdays are Monday to Friday, and bank holidays are not skipped — the rule follows the columns you see.
+- A child that lay inside its phase or project stays inside it: a subphase or milestone on a weekend is kept on the moved parent's last day rather than landing past it.
+- With **Weekends are working days** on, a move keeps the calendar length even with the weekends hidden: Saturday and Sunday are then working days, so the calendar length *is* the number of working days, and nothing booked on a weekend is lost. The bar's width can then change by a column or two.
+- With the weekends shown, and in the quarter and year views, a move keeps the calendar length as before.
+- **Undo** and **redo** of such a move bring the bookings back by weekdays too.
 
 ### Touch screens
 
@@ -233,7 +248,7 @@ When your own booking [needs approval](staff-management.md#booking-yourself-when
 
 When the phase itself changes:
 
-- **Moving the phase** (same duration) moves its unlinked bookings by the same number of days.
+- **Moving the phase** (same duration) moves its unlinked bookings by the same number of days — or of weekdays, when you drag it [with the weekends hidden](#moving-with-the-weekends-hidden).
 - **Shortening it** fits them inside the new dates: a booking that sticks out is cut at the new edge, and a booking left entirely outside is placed against the nearest edge with its length kept (never longer than the phase).
 - **Lengthening it** leaves them where they are.
 

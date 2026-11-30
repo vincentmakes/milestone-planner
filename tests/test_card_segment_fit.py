@@ -50,8 +50,12 @@ def _dates(session, level: str) -> dict[int, tuple]:
     }
 
 
-async def _fit(session, level: str, new: tuple, old: tuple = CARD) -> None:
-    await approvals.fit_card_bookings(_SyncSessionAdapter(session), level, 1, old, new)
+async def _fit(
+    session, level: str, new: tuple, old: tuple = CARD, *, weekday_move: bool = False
+) -> None:
+    await approvals.fit_card_bookings(
+        _SyncSessionAdapter(session), level, 1, old, new, weekday_move=weekday_move
+    )
     session.commit()
 
 
@@ -125,6 +129,60 @@ async def test_only_this_cards_segments_are_fitted(card_db, level):
     assert dates[10] == (D(2026, 3, 10), D(2026, 3, 12))
     if level == "phase":
         assert dates[11] == FIRST
+
+
+# A card dragged one column on a Gantt whose weekends are hidden: Monday 2 to
+# Friday 13 March becomes Tuesday 3 to Monday 16, the same ten weekdays.
+ONE_WEEKDAY_LATER = (D(2026, 3, 3), D(2026, 3, 16))
+
+
+@pytest.mark.parametrize("level", LEVELS)
+async def test_a_weekday_move_moves_the_segments_by_weekdays(card_db, level):
+    _two_segments_and_a_linked_row(card_db, level)
+    _book(card_db, level, row_id=13, staff=7, dates=(D(2026, 3, 6), D(2026, 3, 6)))  # a Friday
+
+    await _fit(card_db, level, ONE_WEEKDAY_LATER, weekday_move=True)
+
+    assert _dates(card_db, level) == {
+        10: (D(2026, 3, 4), D(2026, 3, 6)),
+        11: (D(2026, 3, 10), D(2026, 3, 12)),
+        12: (None, None),
+        13: (D(2026, 3, 9), D(2026, 3, 9)),  # Friday -> Monday, over the weekend
+    }
+
+
+@pytest.mark.parametrize("level", LEVELS)
+async def test_the_same_dates_without_the_flag_leave_the_segments_in_place(card_db, level):
+    # The card is two days longer by the calendar, so this is a resize: the
+    # segments are clamped where they are (regression guard for the default).
+    _two_segments_and_a_linked_row(card_db, level)
+
+    await _fit(card_db, level, ONE_WEEKDAY_LATER)
+
+    assert _dates(card_db, level) == {10: FIRST, 11: SECOND, 12: (None, None)}
+
+
+@pytest.mark.parametrize("level", LEVELS)
+async def test_a_weekday_move_fits_an_open_request_the_same_way(card_db, level):
+    _book(card_db, level, row_id=10, dates=FIRST)
+    _request(
+        card_db,
+        50,
+        10,
+        level=level,
+        requested=json.dumps(_seg((D(2026, 3, 6), D(2026, 3, 9)), 80)),
+        previous=json.dumps(_seg(FIRST)),
+    )
+    _point(card_db, level, 10, 50)
+
+    await _fit(card_db, level, ONE_WEEKDAY_LATER, weekday_move=True)
+
+    moved = (D(2026, 3, 4), D(2026, 3, 6))
+    assert _dates(card_db, level) == {10: moved}
+    requested, previous = _stored(card_db, 50)
+    assert previous == _seg(moved)
+    # Friday-to-Monday (two weekdays) one weekday later: Monday to Tuesday.
+    assert requested == _seg((D(2026, 3, 9), D(2026, 3, 10)), 80)
 
 
 async def test_unchanged_dates_cost_no_query():
@@ -335,6 +393,71 @@ async def test_shortening_a_card_clamps_its_segments(
     assert response.status_code == 200
     assert (first.start_date, first.end_date) == (D(2026, 3, 3), D(2026, 3, 4))
     assert (second.start_date, second.end_date) == (D(2026, 3, 2), D(2026, 3, 4))
+
+
+@pytest.mark.parametrize("level", LEVELS)
+async def test_a_card_put_with_weekday_move_moves_its_segments_by_weekdays(
+    authed_client, mock_db_session, broadcast, level
+):
+    client, set_user = authed_client
+    set_user(FakeUser(1, "superuser"))
+    first, friday = _segment(1, FIRST), _segment(2, (D(2026, 3, 6), D(2026, 3, 6)))
+    mock_db_session.execute.side_effect = [
+        scalar_result(_card(level, 10)),
+        MagicMock(),
+        scalars_result([first, friday]),
+    ]
+
+    response = await client.put(
+        _path(level, 10),
+        json={"start_date": "2026-03-03", "end_date": "2026-03-16", "weekday_move": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"success": True}
+    assert (first.start_date, first.end_date) == (D(2026, 3, 4), D(2026, 3, 6))
+    assert (friday.start_date, friday.end_date) == (D(2026, 3, 9), D(2026, 3, 9))
+
+
+@pytest.mark.parametrize("level", LEVELS)
+async def test_the_same_card_put_without_the_flag_keeps_the_segments(
+    authed_client, mock_db_session, broadcast, level
+):
+    client, set_user = authed_client
+    set_user(FakeUser(1, "superuser"))
+    first, friday = _segment(1, FIRST), _segment(2, (D(2026, 3, 6), D(2026, 3, 6)))
+    mock_db_session.execute.side_effect = [
+        scalar_result(_card(level, 10)),
+        MagicMock(),
+        scalars_result([first, friday]),
+    ]
+
+    response = await client.put(
+        _path(level, 10), json={"start_date": "2026-03-03", "end_date": "2026-03-16"}
+    )
+
+    assert response.status_code == 200
+    assert (first.start_date, first.end_date) == FIRST
+    assert (friday.start_date, friday.end_date) == (D(2026, 3, 6), D(2026, 3, 6))
+
+
+@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("value", ["sideways", "yes", "true", 1, 0])
+async def test_a_weekday_move_that_is_no_boolean_is_rejected(
+    authed_client, mock_db_session, level, value
+):
+    # Strict: no lax coercion of "yes" / "true" / 1 into a boolean
+    client, set_user = authed_client
+    set_user(FakeUser(1, "superuser"))
+
+    response = await client.put(
+        _path(level, 10),
+        json={"start_date": "2026-03-03", "end_date": "2026-03-16", "weekday_move": value},
+    )
+
+    assert response.status_code == 422
+    mock_db_session.execute.assert_not_awaited()
+    mock_db_session.commit.assert_not_awaited()
 
 
 @pytest.mark.parametrize("level", LEVELS)

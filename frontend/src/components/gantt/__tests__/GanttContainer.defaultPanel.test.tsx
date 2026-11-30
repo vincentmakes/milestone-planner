@@ -1,7 +1,9 @@
 /**
  * GanttContainer opens the admin's default overview panel (Settings →
- * Features & defaults) each time it mounts, for those who get the panels;
- * the user may close it, and a later settings refetch does not reopen it.
+ * Features & defaults) each time it mounts, for those who may see that panel
+ * -- whoever may open the view of the same name (`views.staff`,
+ * `views.equipment`), manager of a project or not; the user may close it, and
+ * a later settings refetch does not reopen it.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
@@ -9,6 +11,7 @@ import { GanttContainer } from '../GanttContainer';
 import { useAppStore } from '@/stores/appStore';
 import { useViewStore } from '@/stores/viewStore';
 import { makeUser } from '@/test/factories';
+import { USER_DEFAULTS } from '@/test/permissionFixtures';
 import type { InstanceSettings, Project, Site } from '@/types';
 
 vi.mock('../ProjectPanel', async () => {
@@ -83,17 +86,45 @@ describe('GanttContainer default overview panel', () => {
     expect(useViewStore.getState()).toMatchObject({ showStaffOverview: true, showEquipmentOverview: false });
   });
 
-  it('opens nothing for someone who does not get the overview panels', () => {
+  it('opens it for a plain user who manages no project (project 1 is someone else\'s)', () => {
+    // The regression: the panels were limited to people managing a project,
+    // so most users never saw the Equipment panel in the Gantt.
+    seed('equipment', makeUser({ id: 9, role: 'user' }));
+    render(<GanttContainer />);
+    expect(useViewStore.getState().showEquipmentOverview).toBe(true);
+    expect(screen.getByText('Equipment overview')).toBeInTheDocument();
+  });
+
+  it('opens the Staff panel for a plain user too', () => {
     seed('staff', makeUser({ id: 9, role: 'user' }));
     render(<GanttContainer />);
-    expect(useViewStore.getState().showStaffOverview).toBe(false);
+    expect(screen.getByText('Staff & Calendar panel')).toBeInTheDocument();
+  });
+
+  it('opens nothing for a role without the view of that panel', () => {
+    const noEquipment = USER_DEFAULTS.filter((key) => key !== 'views.equipment');
+    // Managing the project (id 7 is its PM) is no longer what counts
+    seed('equipment', makeUser({ id: 7, role: 'user', permissions: noEquipment }));
+    render(<GanttContainer />);
+    expect(useViewStore.getState().showEquipmentOverview).toBe(false);
+    expect(screen.queryByText('Equipment overview')).not.toBeInTheDocument();
+  });
+
+  it('renders no panel for a flag left on in the browser by a role that lost the view', () => {
+    useViewStore.setState({ showStaffOverview: true });
+    seed('none', makeUser({ id: 9, role: 'user', permissions: USER_DEFAULTS.filter((key) => key !== 'views.staff') }));
+    render(<GanttContainer />);
     expect(screen.queryByText('Staff & Calendar panel')).not.toBeInTheDocument();
   });
 
-  it('opens it for the project manager of a project', () => {
-    seed('equipment', makeUser({ id: 7, role: 'user' }));
+  it('applies the default once the user is there, when the settings loaded first', () => {
+    seed('staff', null as never);
     render(<GanttContainer />);
-    expect(useViewStore.getState().showEquipmentOverview).toBe(true);
+    expect(useViewStore.getState().showStaffOverview).toBe(false);
+
+    act(() => useAppStore.setState({ currentUser: makeUser({ id: 9, role: 'user' }) }));
+    expect(useViewStore.getState().showStaffOverview).toBe(true);
+    expect(screen.getByText('Staff & Calendar panel')).toBeInTheDocument();
   });
 
   it('waits for the settings to load, then applies the default once', () => {

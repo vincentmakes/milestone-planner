@@ -5,7 +5,7 @@ The **Staff & Calendar** view is a timeline centered on people rather than proje
 ![Staff & Calendar view with allocation percentages and availability](../assets/screenshots/staff-overview.png){ loading=lazy }
 
 !!! tip
-    People who can edit projects (admins and superusers by default) and project managers can dock the Staff & Calendar view directly below the Gantt chart via the **Panels** button — see [Resource Panels](gantt-charts.md#resource-panels).
+    Everyone who may open the Staff & Calendar view can dock it directly below the Gantt chart via the **Panels** button — see [Resource Panels](gantt-charts.md#resource-panels).
 
 ## Staff List Panel
 

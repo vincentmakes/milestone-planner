@@ -2,6 +2,7 @@ export {
   generateTimelineCells,
   generateTimelineHeaders,
   generateTimelineData,
+  hidesWeekendCells,
   calculateBarPosition,
   calculateTodayPosition,
   calculateTodayCenterScrollLeft,
@@ -47,10 +48,11 @@ export {
   processSubphaseMove,
   moveChildrenByOffset,
   movePhasesWithProject,
+  moveSpan,
   fitCardBookings,
   cloneProject,
 } from './autoCalculation';
-export type { PendingUpdate } from './autoCalculation';
+export type { PendingUpdate, SpanMove } from './autoCalculation';
 
 export {
   calculateCriticalPath,

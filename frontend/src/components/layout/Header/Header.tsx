@@ -20,7 +20,8 @@ import { NotificationBell } from '@/components/common/NotificationBell';
 import { useHeaderDensity, type HeaderDensity } from '@/hooks/useHeaderDensity';
 import { getTheme, isDarkTheme, type Theme } from '@/utils/storage';
 import { getSetting } from '@/api/endpoints/settings';
-import { canManageAnyProject } from '@/utils/permissions';
+import { canBookEquipmentOnAny, canBookSelf, canManageAnyProject } from '@/utils/permissions';
+import { useOverviewPanels } from '@/hooks/useOverviewPanels';
 import { useHasPermission } from '@/hooks/useCan';
 import styles from './Header.module.css';
 import { Icon, BriefcaseIcon, UsersIcon, PanelsIcon } from '@/components/common/Icon';
@@ -57,8 +58,6 @@ export function Header() {
   const projects = useAppStore((s) => s.projects);
   const whatIfMode = useWhatIfStore((s) => s.whatIfMode);
   const currentView = useViewStore((s) => s.currentView);
-  const showStaffOverview = useViewStore((s) => s.showStaffOverview);
-  const showEquipmentOverview = useViewStore((s) => s.showEquipmentOverview);
   const toggleShowStaffOverview = useViewStore((s) => s.toggleShowStaffOverview);
   const toggleShowEquipmentOverview = useViewStore((s) => s.toggleShowEquipmentOverview);
   
@@ -110,9 +109,19 @@ export function Header() {
   }, [theme]);
 
   const canUseWhatIf = useHasPermission('whatif.use');
-  // Overview panels exist to drag resources onto projects, so anyone who
-  // manages at least one project gets them (same rule as GanttContainer).
-  const canShowPanels = canManageAnyProject(currentUser, projects);
+  // The overview panels are the Staff & Calendar / Equipment views, docked:
+  // whoever may open the view may dock it (same rule as GanttContainer).
+  const { canStaff, canEquipment, showStaffPanel, showEquipmentPanel } = useOverviewPanels();
+  const canShowPanels = canStaff || canEquipment;
+  // Dragging a resource onto a project is a booking right, not a view right:
+  // the hint only promises it to those who may drag something at all -- the
+  // rules of useResourceDragDrop: people onto a project they manage,
+  // themselves when their role books its own time, equipment when they may
+  // book it on at least one project.
+  const canAssignResources =
+    canManageAnyProject(currentUser, projects) ||
+    canBookEquipmentOnAny(currentUser, projects) ||
+    canBookSelf(currentUser, currentUser?.id);
   const isGanttView = currentView === 'gantt';
   // What-If is a Gantt-only sandbox: the toggle is offered only there. An active
   // sandbox stays reachable anywhere (defensive — switching views is blocked
@@ -139,7 +148,7 @@ export function Header() {
   }, [theme, customLogoDark, customLogoLight, density]);
 
   // Count active panels
-  const activePanelCount = (showStaffOverview ? 1 : 0) + (showEquipmentOverview ? 1 : 0);
+  const activePanelCount = (showStaffPanel ? 1 : 0) + (showEquipmentPanel ? 1 : 0);
 
   const menuRows = [
     isTimelineView && inMenu.has('viewModes') && (
@@ -219,7 +228,8 @@ export function Header() {
 
       {/* RIGHT: Actions & User */}
       <div className={styles.right}>
-        {/* Panels Toggle (Staff/Equipment) - only for admins in Gantt view */}
+        {/* Panels Toggle (Staff/Equipment) - in the Gantt view, for whoever may
+            open the Staff & Calendar or the Equipment view */}
         {canShowPanels && isGanttView && (
           <div ref={panelsDropdownRef} className={styles.panelsWrapper} onBlur={onPanelsBlur}>
             <button
@@ -242,29 +252,33 @@ export function Header() {
               <div className={styles.panelsDropdown} role="dialog" aria-label="Overview panels">
                 <div className={styles.panelsDropdownHeader}>Overview Panels</div>
                 <div className={styles.panelButtons}>
-                  <button
-                    className={`${styles.panelToggleBtn} ${showStaffOverview ? styles.active : ''}`}
-                    onClick={() => {
-                      toggleShowStaffOverview();
-                      setShowPanelsDropdown(false);
-                    }}
-                  >
-                    <Icon icon={UsersIcon} size={18} />
-                    <span>Staff & Calendar</span>
-                  </button>
-                  <button
-                    className={`${styles.panelToggleBtn} ${styles.equipment} ${showEquipmentOverview ? styles.active : ''}`}
-                    onClick={() => {
-                      toggleShowEquipmentOverview();
-                      setShowPanelsDropdown(false);
-                    }}
-                  >
-                    <Icon icon={BriefcaseIcon} size={18} />
-                    <span>Equipment</span>
-                  </button>
+                  {canStaff && (
+                    <button
+                      className={`${styles.panelToggleBtn} ${showStaffPanel ? styles.active : ''}`}
+                      onClick={() => {
+                        toggleShowStaffOverview();
+                        setShowPanelsDropdown(false);
+                      }}
+                    >
+                      <Icon icon={UsersIcon} size={18} />
+                      <span>Staff & Calendar</span>
+                    </button>
+                  )}
+                  {canEquipment && (
+                    <button
+                      className={`${styles.panelToggleBtn} ${styles.equipment} ${showEquipmentPanel ? styles.active : ''}`}
+                      onClick={() => {
+                        toggleShowEquipmentOverview();
+                        setShowPanelsDropdown(false);
+                      }}
+                    >
+                      <Icon icon={BriefcaseIcon} size={18} />
+                      <span>Equipment</span>
+                    </button>
+                  )}
                 </div>
                 <div className={styles.panelsHint}>
-                  Click to toggle • Drag staff/equipment to assign
+                  {canAssignResources ? 'Click to toggle • Drag staff/equipment to assign' : 'Click to toggle'}
                 </div>
               </div>
             )}

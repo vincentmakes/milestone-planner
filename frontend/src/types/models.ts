@@ -772,6 +772,12 @@ export interface UpdatePhaseRequest extends Partial<CreatePhaseRequest> {
   dependencies?: Dependency[];
   completion?: number | null;
   is_milestone?: boolean;
+  /**
+   * The dates were dragged on a Gantt whose weekends are hidden: the phase
+   * moved by whole weekdays, and the server moves its unlinked booking
+   * segments the same way (`fit_segments_to_card`). Only the drag sets it.
+   */
+  weekday_move?: boolean;
 }
 
 export interface CreateSubphaseRequest {
@@ -785,6 +791,11 @@ export interface CreateSubphaseRequest {
   dependencies?: Dependency[];
   completion?: number | null;
   is_milestone?: boolean;
+}
+
+export interface UpdateSubphaseRequest extends Partial<CreateSubphaseRequest> {
+  /** As on `UpdatePhaseRequest`: a drag with the weekends hidden. */
+  weekday_move?: boolean;
 }
 
 export interface CreateStaffAssignmentRequest {

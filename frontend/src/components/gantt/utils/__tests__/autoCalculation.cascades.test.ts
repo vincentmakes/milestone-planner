@@ -16,6 +16,7 @@ import {
   cloneProject,
   moveChildrenByOffset,
   movePhasesWithProject,
+  moveSpan,
   processPhaseMove,
   processSubphaseMove,
   savePendingUpdates,
@@ -291,6 +292,295 @@ describe('moving bookings with their parents', () => {
     const updates: PendingUpdate[] = [];
     moveChildrenByOffset(children, -3, updates);
     expect(children[0]).toMatchObject({ start_date: '2026-03-07', end_date: '2026-03-09' });
+  });
+});
+
+describe('moves by weekdays (a drag with the weekends hidden)', () => {
+  const byWeekdays = (amount: number) => ({ unit: 'weekdays' as const, amount });
+
+  it('moveSpan keeps the calendar length by days and the weekdays by weekdays', () => {
+    // Monday 2 - Friday 6 March 2026, one step later
+    expect(moveSpan('2026-03-02', '2026-03-06', { unit: 'days', amount: 1 })).toEqual({
+      start: '2026-03-03',
+      end: '2026-03-07',
+    });
+    expect(moveSpan('2026-03-02', '2026-03-06', byWeekdays(1))).toEqual({ start: '2026-03-03', end: '2026-03-09' });
+    expect(moveSpan('2026-03-02T00:00:00.000Z', '2026-03-06', byWeekdays(-1))).toEqual({
+      start: '2026-02-27',
+      end: '2026-03-05',
+    });
+  });
+
+  it('moves a project\'s phases, subphases and bookings by weekdays and flags the card updates', () => {
+    const segment: StaffAssignment = { id: 30, staff_id: 4, allocation: 50, start_date: '2026-03-06', end_date: '2026-03-06', linked: false };
+    const linked: StaffAssignment = { id: 31, staff_id: 5, allocation: 50, start_date: '2026-03-02', end_date: '2026-03-06', linked: true };
+    const pending: StaffAssignment = {
+      id: 3, staff_id: 4, allocation: 50, start_date: '2026-03-02', end_date: '2026-03-03', approval_status: 'pending',
+    };
+    const project = makeProject({
+      id: 1,
+      start_date: '2026-03-02',
+      end_date: '2026-03-13',
+      phases: [
+        makePhase({
+          id: 10,
+          start_date: '2026-03-02',
+          end_date: '2026-03-06',
+          staffAssignments: [segment, linked],
+          equipmentAssignments: [{ id: 2, equipment_id: 1, start_date: '2026-03-05', end_date: '2026-03-06' }],
+          children: [
+            makeSubphase({
+              id: 20,
+              start_date: '2026-03-05',
+              end_date: '2026-03-10',
+              equipmentAssignments: [{ id: 7, equipment_id: 1, start_date: '2026-03-06', end_date: '2026-03-06' }],
+              children: [makeSubphase({ id: 21, start_date: '2026-03-06', end_date: '2026-03-09' })],
+            }),
+          ],
+        }),
+      ],
+      staffAssignments: [{ id: 1, staff_id: 4, allocation: 50, start_date: '2026-03-02', end_date: '2026-03-06' }, pending],
+      equipmentAssignments: [{ id: 8, equipment_id: 1, start_date: '2026-03-07', end_date: '2026-03-08' }],
+    });
+
+    const updates: PendingUpdate[] = [];
+    movePhasesWithProject(project, byWeekdays(1), updates);
+    const byKey = Object.fromEntries(updates.map((u) => [`${u.type}-${u.id}`, u]));
+
+    // Cards: the weekdays are kept and the update says how they moved
+    expect(byKey['phase-10']).toEqual({ type: 'phase', id: 10, start_date: '2026-03-03', end_date: '2026-03-09', weekday_move: true });
+    expect(byKey['subphase-20']).toEqual({ type: 'subphase', id: 20, start_date: '2026-03-06', end_date: '2026-03-11', weekday_move: true });
+    expect(byKey['subphase-21']).toEqual({ type: 'subphase', id: 21, start_date: '2026-03-09', end_date: '2026-03-10', weekday_move: true });
+    // Bookings with dates of their own: written by weekdays, no flag of their own
+    expect(byKey['staffAssignment-1']).toEqual({
+      type: 'staffAssignment', id: 1, level: 'project', start_date: '2026-03-03', end_date: '2026-03-09', allocation: 50,
+    });
+    expect(byKey['equipmentAssignment-2']).toEqual({ type: 'equipmentAssignment', id: 2, start_date: '2026-03-06', end_date: '2026-03-09' });
+    expect(byKey['equipmentAssignment-7']).toMatchObject({ start_date: '2026-03-09', end_date: '2026-03-09' });
+    // A weekend-only booking is drawn on the Monday after: one day, one column later
+    expect(byKey['equipmentAssignment-8']).toMatchObject({ start_date: '2026-03-10', end_date: '2026-03-10' });
+    // A pending own booking keeps its requested dates
+    expect(byKey['staffAssignment-3']).toBeUndefined();
+    expect(pending.start_date).toBe('2026-03-02');
+    // The phase's bookings follow locally, by weekdays: Friday -> Monday
+    expect([segment.start_date, segment.end_date]).toEqual(['2026-03-09', '2026-03-09']);
+    expect([linked.start_date, linked.end_date]).toEqual(['2026-03-03', '2026-03-09']);
+    expect(updates.some((u) => u.type === 'staffAssignment' && u.id === 30)).toBe(false);
+  });
+
+  it('moveChildrenByOffset takes a weekday move, backwards too', () => {
+    const children = [makeSubphase({ id: 1, start_date: '2026-03-09', end_date: '2026-03-11' })];
+    const updates: PendingUpdate[] = [];
+    moveChildrenByOffset(children, byWeekdays(-2), updates);
+    expect(children[0]).toMatchObject({ start_date: '2026-03-05', end_date: '2026-03-09' });
+    expect(updates).toEqual([{ type: 'subphase', id: 1, start_date: '2026-03-05', end_date: '2026-03-09', weekday_move: true }]);
+  });
+
+  it('a number stays a calendar offset and sets no flag', () => {
+    const children = [makeSubphase({ id: 1, start_date: '2026-03-02', end_date: '2026-03-06' })];
+    const updates: PendingUpdate[] = [];
+    moveChildrenByOffset(children, 1, updates);
+    expect(updates).toEqual([{ type: 'subphase', id: 1, start_date: '2026-03-03', end_date: '2026-03-07' }]);
+    const asDays: PendingUpdate[] = [];
+    moveChildrenByOffset(children, { unit: 'days', amount: 1 }, asDays);
+    expect(asDays).toEqual([{ type: 'subphase', id: 1, start_date: '2026-03-04', end_date: '2026-03-08' }]);
+  });
+
+  it('fitCardBookings moves the segments by weekdays only when told the card moved that way', () => {
+    const card = () =>
+      makePhase({
+        id: 10,
+        start_date: '2026-03-03',
+        end_date: '2026-03-09',
+        staffAssignments: [{ id: 30, staff_id: 4, allocation: 50, start_date: '2026-03-06', end_date: '2026-03-06', linked: false }],
+      });
+    const byWeekday = card();
+    fitCardBookings(byWeekday, '2026-03-02', '2026-03-06', { weekdayMove: true });
+    expect(byWeekday.staffAssignments[0].start_date).toBe('2026-03-09');
+    const resized = card();
+    fitCardBookings(resized, '2026-03-02', '2026-03-06');
+    expect(resized.staffAssignments[0].start_date).toBe('2026-03-06');
+  });
+
+  it('savePendingUpdates sends weekday_move with the card PUTs that carry it', async () => {
+    vi.mocked(updatePhase).mockReset().mockResolvedValue({} as never);
+    vi.mocked(updateSubphase).mockReset().mockResolvedValue({} as never);
+    await savePendingUpdates([
+      { type: 'phase', id: 1, start_date: 'a', end_date: 'b', weekday_move: true },
+      { type: 'subphase', id: 2, start_date: 'a', end_date: 'b', weekday_move: true },
+      { type: 'phase', id: 3, start_date: 'a', end_date: 'b', weekday_move: false },
+      { type: 'subphase', id: 4, start_date: 'a', end_date: 'b' },
+    ]);
+    expect(updatePhase).toHaveBeenCalledWith(1, { start_date: 'a', end_date: 'b', weekday_move: true });
+    expect(updateSubphase).toHaveBeenCalledWith(2, { start_date: 'a', end_date: 'b', weekday_move: true });
+    expect(updatePhase).toHaveBeenCalledWith(3, { start_date: 'a', end_date: 'b' });
+    expect(updateSubphase).toHaveBeenCalledWith(4, { start_date: 'a', end_date: 'b' });
+  });
+});
+
+describe('a parent that follows a child dragged by weekdays', () => {
+  const byWeekdays = (amount: number) => ({ unit: 'weekdays' as const, amount });
+  const segment = (id: number, start: string, end: string): StaffAssignment => ({
+    id, staff_id: 4, allocation: 50, start_date: start, end_date: end, linked: false,
+  });
+
+  /** Phase 10 > subphase 20 > subphase 21, all Monday 2 - Friday 6 March 2026. */
+  function nested(): Project {
+    return makeProject({
+      id: 1,
+      start_date: '2026-03-02',
+      end_date: '2026-03-06',
+      phases: [
+        makePhase({
+          id: 10,
+          start_date: '2026-03-02',
+          end_date: '2026-03-06',
+          staffAssignments: [segment(30, '2026-03-02', '2026-03-03')],
+          children: [
+            makeSubphase({
+              id: 20,
+              start_date: '2026-03-02',
+              end_date: '2026-03-06',
+              staffAssignments: [segment(31, '2026-03-05', '2026-03-06')],
+              children: [makeSubphase({ id: 21, start_date: '2026-03-02', end_date: '2026-03-06' })],
+            }),
+          ],
+        }),
+      ],
+    });
+  }
+
+  /** Drag subphase 21 one weekday later, as the drag hook does. */
+  function dragInnermost(project: Project, move?: { unit: 'weekdays'; amount: number }) {
+    const inner = project.phases[0].children[0].children[0];
+    inner.start_date = '2026-03-03';
+    inner.end_date = '2026-03-09';
+    return processSubphaseMove(project, 21, '2026-03-06', '2026-03-09', move);
+  }
+
+  it('flags every parent translated by the same weekday move and moves its own segments by weekdays', () => {
+    const project = nested();
+    const updates = dragInnermost(project, byWeekdays(1));
+    const byKey = Object.fromEntries(updates.map((u) => [`${u.type}-${u.id}`, u]));
+
+    expect(byKey['subphase-20']).toEqual({ type: 'subphase', id: 20, start_date: '2026-03-03', end_date: '2026-03-09', weekday_move: true });
+    expect(byKey['phase-10']).toEqual({ type: 'phase', id: 10, start_date: '2026-03-03', end_date: '2026-03-09', weekday_move: true });
+    // Monday-Tuesday -> Tuesday-Wednesday (not clamped to Tuesday alone)
+    expect(project.phases[0].staffAssignments[0]).toMatchObject({ start_date: '2026-03-03', end_date: '2026-03-04' });
+    // Thursday-Friday -> Friday-Monday
+    expect(project.phases[0].children[0].staffAssignments[0]).toMatchObject({ start_date: '2026-03-06', end_date: '2026-03-09' });
+  });
+
+  it('without the move (every caller before), the parents are fitted by the plain rule, unflagged', () => {
+    const project = nested();
+    const updates = dragInnermost(project);
+    expect(updates.some((u) => 'weekday_move' in u)).toBe(false);
+    expect(project.phases[0].staffAssignments[0]).toMatchObject({ start_date: '2026-03-03', end_date: '2026-03-03' });
+  });
+
+  it('leaves a parent that was resized, not translated, unflagged: its segments are clamped', () => {
+    const project = makeProject({
+      id: 1,
+      start_date: '2026-03-02',
+      end_date: '2026-03-06',
+      phases: [
+        makePhase({
+          id: 10,
+          start_date: '2026-03-02',
+          end_date: '2026-03-06',
+          staffAssignments: [segment(30, '2026-03-02', '2026-03-03')],
+          children: [
+            makeSubphase({ id: 20, start_date: '2026-03-02', end_date: '2026-03-04' }),
+            makeSubphase({ id: 22, start_date: '2026-03-05', end_date: '2026-03-06' }),
+          ],
+        }),
+      ],
+    });
+    // Subphase 20 (Monday-Wednesday) one weekday later: Tuesday-Thursday
+    project.phases[0].children[0].start_date = '2026-03-03';
+    project.phases[0].children[0].end_date = '2026-03-05';
+    const updates = processSubphaseMove(project, 20, '2026-03-04', '2026-03-05', byWeekdays(1));
+
+    expect(updates.find((u) => u.type === 'phase')).toEqual({ type: 'phase', id: 10, start_date: '2026-03-03', end_date: '2026-03-06' });
+    expect(project.phases[0].staffAssignments[0]).toMatchObject({ start_date: '2026-03-03', end_date: '2026-03-03' });
+  });
+
+  it('a calendar move flags no parent', () => {
+    const project = nested();
+    const inner = project.phases[0].children[0].children[0];
+    inner.start_date = '2026-03-03';
+    inner.end_date = '2026-03-07';
+    const updates = processSubphaseMove(project, 21, '2026-03-06', '2026-03-07', { unit: 'days', amount: 1 });
+    expect(updates.some((u) => 'weekday_move' in u)).toBe(false);
+  });
+});
+
+describe('children kept inside their parent on a weekday move', () => {
+  const byWeekdays = (amount: number) => ({ unit: 'weekdays' as const, amount });
+  // Monday 2 - Sunday 8 March 2026, one column later: Tuesday 3 - Monday 9
+  const parent = { old: { start: '2026-03-02', end: '2026-03-08' }, new: { start: '2026-03-03', end: '2026-03-09' } };
+
+  it('keeps a weekend-only subphase and a weekend milestone on the parent\'s last day', () => {
+    const children = [
+      makeSubphase({ id: 1, start_date: '2026-03-07', end_date: '2026-03-08' }),
+      makeSubphase({ id: 2, start_date: '2026-03-08', end_date: '2026-03-08', is_milestone: true }),
+      makeSubphase({ id: 3, start_date: '2026-03-04', end_date: '2026-03-05' }),
+    ];
+    const updates: PendingUpdate[] = [];
+    moveChildrenByOffset(children, byWeekdays(1), updates, parent);
+
+    // Without the clamp both would be Tuesday 10, a day past the parent
+    expect(children[0]).toMatchObject({ start_date: '2026-03-09', end_date: '2026-03-09' });
+    expect(children[1]).toMatchObject({ start_date: '2026-03-09', end_date: '2026-03-09' });
+    // A child that stays inside anyway is a plain weekday translation
+    expect(children[2]).toMatchObject({ start_date: '2026-03-05', end_date: '2026-03-06' });
+    expect(updates[0]).toEqual({ type: 'subphase', id: 1, start_date: '2026-03-09', end_date: '2026-03-09', weekday_move: true });
+  });
+
+  it('keeps nested children inside the moved subphase', () => {
+    const children = [
+      makeSubphase({
+        id: 1,
+        start_date: '2026-03-02',
+        end_date: '2026-03-08',
+        children: [makeSubphase({ id: 2, start_date: '2026-03-07', end_date: '2026-03-08' })],
+      }),
+    ];
+    moveChildrenByOffset(children, byWeekdays(1), []);
+    expect(children[0]).toMatchObject({ start_date: '2026-03-03', end_date: '2026-03-09' });
+    expect(children[0].children[0]).toMatchObject({ start_date: '2026-03-09', end_date: '2026-03-09' });
+  });
+
+  it('does not clamp a child that was already outside its parent, nor without the parent\'s spans', () => {
+    const outside = [makeSubphase({ id: 1, start_date: '2026-03-09', end_date: '2026-03-10' })];
+    moveChildrenByOffset(outside, byWeekdays(1), [], parent);
+    expect(outside[0]).toMatchObject({ start_date: '2026-03-10', end_date: '2026-03-11' });
+
+    const unbounded = [makeSubphase({ id: 1, start_date: '2026-03-07', end_date: '2026-03-08' })];
+    moveChildrenByOffset(unbounded, byWeekdays(1), []);
+    expect(unbounded[0]).toMatchObject({ start_date: '2026-03-10', end_date: '2026-03-10' });
+  });
+
+  it('a calendar move is a plain translation, parent spans or not', () => {
+    const children = [makeSubphase({ id: 1, start_date: '2026-03-07', end_date: '2026-03-08' })];
+    moveChildrenByOffset(children, 2, [], { old: parent.old, new: { start: '2026-03-04', end: '2026-03-10' } });
+    expect(children[0]).toMatchObject({ start_date: '2026-03-09', end_date: '2026-03-10' });
+  });
+
+  it('keeps a weekend-only phase inside the dragged project', () => {
+    const project = makeProject({
+      id: 1,
+      start_date: '2026-03-02',
+      end_date: '2026-03-08',
+      phases: [
+        makePhase({ id: 10, start_date: '2026-03-02', end_date: '2026-03-06' }),
+        makePhase({ id: 11, start_date: '2026-03-07', end_date: '2026-03-08' }),
+      ],
+    });
+    const updates: PendingUpdate[] = [];
+    movePhasesWithProject(project, byWeekdays(1), updates, parent);
+    expect(project.phases[0]).toMatchObject({ start_date: '2026-03-03', end_date: '2026-03-09' });
+    expect(project.phases[1]).toMatchObject({ start_date: '2026-03-09', end_date: '2026-03-09' });
   });
 });
 

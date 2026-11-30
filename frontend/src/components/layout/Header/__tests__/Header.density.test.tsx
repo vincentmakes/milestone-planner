@@ -13,7 +13,8 @@ import { Header } from '../Header';
 import { useAppStore } from '@/stores/appStore';
 import { useViewStore } from '@/stores/viewStore';
 import type { HeaderDensity } from '@/hooks/useHeaderDensity';
-import { makeTeam, makeUser } from '@/test/factories';
+import { makeProject, makeTeam, makeUser } from '@/test/factories';
+import { USER_DEFAULTS } from '@/test/permissionFixtures';
 import type { Site } from '@/types';
 
 // Network and presence are not what is under test here.
@@ -171,6 +172,103 @@ describe('Header density', () => {
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Overview panels' })).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
+  });
+
+  describe('Panels button: who may dock a panel', () => {
+    const openPanels = () => {
+      fireEvent.click(screen.getByRole('button', { name: /Panels/ }));
+      return screen.getByRole('dialog', { name: 'Overview panels' });
+    };
+    const without = (...keys: string[]) => USER_DEFAULTS.filter((key) => !keys.includes(key));
+
+    it('offers both panels to a plain user who manages no project', () => {
+      // The regression: the button was only shown to people managing a project
+      useAppStore.setState({
+        currentUser: makeUser({ id: 9, role: 'user' }),
+        projects: [makeProject({ id: 1, pm_id: 7 })],
+      });
+      renderAt('full');
+      const panels = openPanels();
+      expect(within(panels).getByRole('button', { name: 'Staff & Calendar' })).toBeInTheDocument();
+      expect(within(panels).getByRole('button', { name: 'Equipment' })).toBeInTheDocument();
+      // The default user role books its own time (assignments.self_create):
+      // it may drag itself from the Staff panel, so the hint promises dragging
+      expect(within(panels).getByText('Click to toggle • Drag staff/equipment to assign')).toBeInTheDocument();
+    });
+
+    it('tells those who may book that resources can be dragged', () => {
+      useAppStore.setState({ currentUser: makeUser({ id: 1, role: 'superuser' }), projects: [] });
+      renderAt('full');
+      expect(within(openPanels()).getByText('Click to toggle • Drag staff/equipment to assign')).toBeInTheDocument();
+    });
+
+    it('promises dragging to an equipment booker who manages no project and cannot book themself', () => {
+      useAppStore.setState({
+        currentUser: makeUser({
+          id: 9,
+          role: 'booker',
+          permissions: ['views.equipment', 'equipment_bookings.manage'],
+        }),
+        projects: [makeProject({ id: 1, pm_id: 7 })],
+      });
+      renderAt('full');
+      expect(within(openPanels()).getByText('Click to toggle • Drag staff/equipment to assign')).toBeInTheDocument();
+    });
+
+    it('promises no dragging to someone who may drag nothing', () => {
+      // Sees the panels, manages no project, may not book equipment nor themself
+      useAppStore.setState({
+        currentUser: makeUser({ id: 9, role: 'user', permissions: without('assignments.self_create') }),
+        projects: [makeProject({ id: 1, pm_id: 7 })],
+      });
+      const { unmount } = renderAt('full');
+      expect(within(openPanels()).getByText('Click to toggle')).toBeInTheDocument();
+      unmount();
+
+      // Not bookable (no resource), even with the self-booking key
+      useAppStore.setState({ currentUser: makeUser({ id: 9, role: 'user', is_resource: false }) });
+      renderAt('full');
+      expect(within(openPanels()).getByText('Click to toggle')).toBeInTheDocument();
+    });
+
+    it('offers only the panel whose view the role may open', () => {
+      useAppStore.setState({ currentUser: makeUser({ role: 'user', permissions: without('views.equipment') }) });
+      const { unmount } = renderAt('full');
+      let panels = openPanels();
+      expect(within(panels).getByRole('button', { name: 'Staff & Calendar' })).toBeInTheDocument();
+      expect(within(panels).queryByRole('button', { name: 'Equipment' })).not.toBeInTheDocument();
+      unmount();
+
+      useAppStore.setState({ currentUser: makeUser({ role: 'user', permissions: without('views.staff') }) });
+      renderAt('full');
+      panels = openPanels();
+      expect(within(panels).queryByRole('button', { name: 'Staff & Calendar' })).not.toBeInTheDocument();
+      expect(within(panels).getByRole('button', { name: 'Equipment' })).toBeInTheDocument();
+    });
+
+    it('hides the button from a role with neither view, whatever it may edit', () => {
+      useAppStore.setState({
+        currentUser: makeUser({
+          role: 'user',
+          permissions: [...without('views.staff', 'views.equipment'), 'projects.edit_any'],
+        }),
+      });
+      renderAt('full');
+      expect(screen.queryByRole('button', { name: /Panels/ })).not.toBeInTheDocument();
+    });
+
+    it('toggles a panel and counts only the one that is showing', () => {
+      useAppStore.setState({ currentUser: makeUser({ id: 9, role: 'user' }) });
+      useViewStore.setState({ showStaffOverview: false, showEquipmentOverview: false });
+      renderAt('full');
+      fireEvent.click(within(openPanels()).getByRole('button', { name: 'Equipment' }));
+      expect(useViewStore.getState().showEquipmentOverview).toBe(true);
+      expect(screen.queryByRole('dialog', { name: 'Overview panels' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Panels/ })).toHaveTextContent('1');
+
+      fireEvent.click(within(openPanels()).getByRole('button', { name: 'Staff & Calendar' }));
+      expect(useViewStore.getState()).toMatchObject({ showStaffOverview: true, showEquipmentOverview: false });
+    });
   });
 
   it('shows fewer avatars as the bar tightens', () => {

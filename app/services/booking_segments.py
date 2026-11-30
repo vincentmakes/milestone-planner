@@ -13,9 +13,21 @@ with ``fit_segments_to_card``:
     the card), so it never ends before it starts nor outgrows the card;
   - unchanged card dates -> the segments are returned as they are.
 
+**A weekday move** (2.7.0, ``weekday_move=True``): the card was dragged on a
+Gantt whose weekends are hidden, where a move is a shift by whole Monday-to-
+Friday days and the card keeps its weekdays, not its calendar length (Monday
+to Friday moved one column is Tuesday to Monday). Every segment is then moved
+by the same number of weekdays (``working_days.shift_span_by_weekdays``) and
+clamped into the card. The caller says so explicitly -- the card PUT's
+``weekday_move`` field, sent by the drag only -- because the dates alone
+cannot tell: Thursday-to-Tuesday moved to Friday-to-Wednesday is both a
+calendar and a weekday move, and a Friday segment goes to Saturday in one and
+to Monday in the other.
+
 Mirrored byte-for-byte by the frontend (``frontend/src/utils/bookingSegments.ts``):
 ``tests/test_booking_segments.py`` and ``src/utils/__tests__/bookingSegmentsMirror.test.ts``
-carry the same case table -- change one, change both.
+carry the same case tables (``FIT_CASES``, ``WEEKDAY_FIT_CASES``,
+``OVERLAP_CASES``) -- change one, change both.
 
 ``place_booking`` (2.0.0) places a **dateless second booking** of a person on
 a card: the largest free stretch of the card (ties -> the earliest), else the
@@ -28,6 +40,8 @@ Import-light: dates only, no models.
 """
 
 from datetime import date, timedelta
+
+from app.services.working_days import shift_span_by_weekdays, weekdays_between
 
 Segment = tuple[date, date]
 # (new_start, new_end, the shortened dates of the full-span row, or None)
@@ -67,10 +81,24 @@ def fit_segments_to_card(
     new_start: date,
     new_end: date,
     segments: list[Segment],
+    *,
+    weekday_move: bool = False,
 ) -> list[Segment]:
-    """The segments of a card whose dates go from ``old_*`` to ``new_*``, in input order."""
+    """
+    The segments of a card whose dates go from ``old_*`` to ``new_*``, in input order.
+
+    ``weekday_move``: the card was moved by whole weekdays (a drag with the
+    weekends hidden), so each segment moves by as many weekdays as the card's
+    start did, keeps the weekdays it covers and is then clamped into the card.
+    """
     if old_start == new_start and old_end == new_end:
         return list(segments)
+    if weekday_move:
+        moved = weekdays_between(old_start, new_start)
+        return [
+            _fit_one(*shift_span_by_weekdays(start, end, moved), new_start, new_end)
+            for start, end in segments
+        ]
     if new_start != old_start and (new_end - new_start) == (old_end - old_start):
         shift = new_start - old_start
         return [(start + shift, end + shift) for start, end in segments]

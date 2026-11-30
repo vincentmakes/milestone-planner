@@ -4,8 +4,9 @@
  * The Gantt fits a card's unlinked segments locally when the card moves or
  * is resized, and the server fits them again in the card PUT
  * (app/services/booking_segments.py). That is only safe while both produce
- * exactly the same dates -- so FIT_CASES and OVERLAP_CASES below are copied
- * verbatim from the backend test. If you change one, change both.
+ * exactly the same dates -- so FIT_CASES, WEEKDAY_FIT_CASES and
+ * OVERLAP_CASES below are copied verbatim from the backend test. If you
+ * change one, change both.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -122,6 +123,79 @@ const FIT_CASES: Array<[string, string, string, string, string, Pair[], Pair[]]>
   ],
 ];
 
+// The same shape as FIT_CASES, fitted with `{ weekdayMove: true }`: the card
+// was dragged on a Gantt whose weekends are hidden, so it and its segments
+// move by whole Monday-to-Friday days and keep the weekdays they cover.
+// 2 March 2026 is a Monday; 7 and 8 March are the weekend.
+const WEEKDAY_FIT_CASES: Array<[string, string, string, string, string, Pair[], Pair[]]> = [
+  [
+    'one column forward: every segment keeps its weekdays',
+    '2026-03-02', '2026-03-06', '2026-03-03', '2026-03-09',
+    [['2026-03-02', '2026-03-03'], ['2026-03-04', '2026-03-05'], ['2026-03-06', '2026-03-06']],
+    [['2026-03-03', '2026-03-04'], ['2026-03-05', '2026-03-06'], ['2026-03-09', '2026-03-09']],
+  ],
+  [
+    'a whole week forward: the same as the calendar move',
+    '2026-03-02', '2026-03-06', '2026-03-09', '2026-03-13',
+    [['2026-03-03', '2026-03-05']],
+    [['2026-03-10', '2026-03-12']],
+  ],
+  [
+    'two columns backward, over a weekend',
+    '2026-03-09', '2026-03-13', '2026-03-05', '2026-03-11',
+    [['2026-03-09', '2026-03-10'], ['2026-03-13', '2026-03-13']],
+    [['2026-03-05', '2026-03-06'], ['2026-03-11', '2026-03-11']],
+  ],
+  [
+    'same calendar length, still moved by weekdays: Friday goes to Monday, not Saturday',
+    '2026-03-05', '2026-03-10', '2026-03-06', '2026-03-11',
+    [['2026-03-06', '2026-03-06'], ['2026-03-05', '2026-03-06']],
+    [['2026-03-09', '2026-03-09'], ['2026-03-06', '2026-03-09']],
+  ],
+  [
+    'a segment over the whole card follows it',
+    '2026-03-02', '2026-03-06', '2026-03-04', '2026-03-10',
+    [['2026-03-02', '2026-03-06']],
+    [['2026-03-04', '2026-03-10']],
+  ],
+  [
+    'a segment across a weekend keeps its weekdays',
+    '2026-03-02', '2026-03-13', '2026-03-03', '2026-03-16',
+    [['2026-03-05', '2026-03-10'], ['2026-03-06', '2026-03-09']],
+    [['2026-03-06', '2026-03-11'], ['2026-03-09', '2026-03-10']],
+  ],
+  [
+    'backward across a month boundary',
+    '2026-03-02', '2026-03-06', '2026-02-26', '2026-03-04',
+    [['2026-03-02', '2026-03-04']],
+    [['2026-02-26', '2026-03-02']],
+  ],
+  [
+    'a weekend-only segment counts as the Monday after, then is clamped into the card',
+    '2026-03-02', '2026-03-07', '2026-03-03', '2026-03-09',
+    [['2026-03-07', '2026-03-07']],
+    [['2026-03-09', '2026-03-09']],
+  ],
+  [
+    'the flag on a resized card: moved as many weekdays as its start, then clamped',
+    '2026-03-02', '2026-03-13', '2026-03-04', '2026-03-06',
+    [['2026-03-03', '2026-03-05'], ['2026-03-09', '2026-03-11']],
+    [['2026-03-05', '2026-03-06'], ['2026-03-04', '2026-03-06']],
+  ],
+  [
+    'identity: unchanged card dates, segments as they are',
+    '2026-03-02', '2026-03-13', '2026-03-02', '2026-03-13',
+    [['2026-03-03', '2026-03-05'], ['2026-03-06', '2026-03-09']],
+    [['2026-03-03', '2026-03-05'], ['2026-03-06', '2026-03-09']],
+  ],
+  [
+    'no segments',
+    '2026-03-02', '2026-03-06', '2026-03-03', '2026-03-09',
+    [],
+    [],
+  ],
+];
+
 // (name, a_start, a_end, b_start, b_end, overlap)
 const OVERLAP_CASES: Array<[string, string, string, string, string, boolean]> = [
   ['adjacent days do not overlap', '2026-03-02', '2026-03-05', '2026-03-06', '2026-03-09', false],
@@ -144,6 +218,31 @@ describe('fitSegmentsToCard (mirror of fit_segments_to_card)', () => {
     for (const seg of result) {
       expect(newStart <= seg.start && seg.start <= seg.end && seg.end <= newEnd).toBe(true);
     }
+  });
+
+  it.each(WEEKDAY_FIT_CASES)('weekday move: %s', (_name, oldStart, oldEnd, newStart, newEnd, segments, expected) => {
+    const result = fitSegmentsToCard(oldStart, oldEnd, newStart, newEnd, spans(segments), { weekdayMove: true });
+    expect(result).toEqual(spans(expected));
+    for (const seg of result) {
+      expect(newStart <= seg.start && seg.start <= seg.end && seg.end <= newEnd).toBe(true);
+    }
+  });
+
+  it('holds the whole shared tables', () => {
+    expect(FIT_CASES).toHaveLength(16);
+    expect(WEEKDAY_FIT_CASES).toHaveLength(11);
+  });
+
+  it('moves by weekdays only when asked to', () => {
+    // Monday-to-Friday moved to Tuesday-to-Monday is a longer card by the
+    // calendar: without the option the segments are clamped where they are.
+    const args = ['2026-03-02', '2026-03-06', '2026-03-03', '2026-03-09'] as const;
+    const segments = spans([['2026-03-02', '2026-03-03'], ['2026-03-06', '2026-03-06']]);
+    expect(fitSegmentsToCard(...args, segments)).toEqual(spans([['2026-03-03', '2026-03-03'], ['2026-03-06', '2026-03-06']]));
+    expect(fitSegmentsToCard(...args, segments, { weekdayMove: false })).toEqual(fitSegmentsToCard(...args, segments));
+    expect(fitSegmentsToCard(...args, segments, { weekdayMove: true })).toEqual(
+      spans([['2026-03-03', '2026-03-04'], ['2026-03-09', '2026-03-09']])
+    );
   });
 
   it('returns a new list for the identity case', () => {
@@ -183,6 +282,30 @@ describe('clampToCard', () => {
     ['as long as the card: the card', '2026-03-05', '2026-03-16', '2026-03-02', '2026-03-13'],
   ])('%s', (_name, start, end, expStart, expEnd) => {
     expect(clampToCard(start, end, card)).toEqual({ start: expStart, end: expEnd });
+  });
+
+  // Weekends hidden: the segment keeps its weekdays. 2 March 2026 is a Monday.
+  it.each([
+    ['inside: unchanged', '2026-03-02', '2026-03-09', '2026-03-04', '2026-03-05', '2026-03-04', '2026-03-05'],
+    ['past the end: back in, two weekdays kept over the weekend', '2026-03-02', '2026-03-09', '2026-03-09', '2026-03-10', '2026-03-06', '2026-03-09'],
+    ['past the start: back in, two weekdays kept', '2026-03-02', '2026-03-09', '2026-02-27', '2026-03-02', '2026-03-02', '2026-03-03'],
+    ['a card ending on a weekend: against its last weekday', '2026-03-02', '2026-03-08', '2026-03-06', '2026-03-09', '2026-03-05', '2026-03-06'],
+    ['a card starting on a weekend: from its first weekday', '2026-03-07', '2026-03-13', '2026-03-05', '2026-03-06', '2026-03-09', '2026-03-10'],
+    ['as many weekdays as the card: the card', '2026-03-02', '2026-03-06', '2026-03-04', '2026-03-10', '2026-03-02', '2026-03-06'],
+    ['more weekdays than the card: the card', '2026-03-02', '2026-03-04', '2026-03-03', '2026-03-10', '2026-03-02', '2026-03-04'],
+  ])('weekdays: %s', (_name, cardStart, cardEnd, start, end, expStart, expEnd) => {
+    expect(clampToCard(start, end, { start: cardStart, end: cardEnd }, { weekdays: true })).toEqual({
+      start: expStart,
+      end: expEnd,
+    });
+  });
+
+  it('keeps the calendar length unless told the weekends are hidden', () => {
+    // Monday-to-Tuesday past a card ending Monday 9: by the calendar it is
+    // two days long (Sunday to Monday), by weekdays Friday to Monday.
+    const bounds = { start: '2026-03-02', end: '2026-03-09' };
+    expect(clampToCard('2026-03-09', '2026-03-10', bounds)).toEqual({ start: '2026-03-08', end: '2026-03-09' });
+    expect(clampToCard('2026-03-09', '2026-03-10', bounds, { weekdays: false })).toEqual({ start: '2026-03-08', end: '2026-03-09' });
   });
 });
 
@@ -244,6 +367,19 @@ describe('fitCardBookingRows', () => {
     expect(changed).toEqual([seg]);
     expect([seg.start_date, seg.end_date]).toEqual(['2026-03-10', '2026-03-12']);
     expect([linked.start_date, linked.end_date]).toEqual(['2026-03-09', '2026-03-20']);
+  });
+
+  it('moves the unlinked rows by weekdays when the card was moved that way', () => {
+    const linked = row({ id: 1, linked: true });
+    const seg = row({ id: 2, linked: false, start_date: '2026-03-06', end_date: '2026-03-06' });
+    // Monday 2 - Friday 13 dragged one column with the weekends hidden
+    const card = { start_date: '2026-03-03', end_date: '2026-03-16', staffAssignments: [linked, seg] };
+
+    const changed = fitCardBookingRows(card, '2026-03-02', '2026-03-13', { weekdayMove: true });
+
+    expect(changed).toEqual([seg]);
+    expect([seg.start_date, seg.end_date]).toEqual(['2026-03-09', '2026-03-09']); // Friday -> Monday
+    expect([linked.start_date, linked.end_date]).toEqual(['2026-03-03', '2026-03-16']);
   });
 
   it('leaves a segment the clamp does not touch out of the changed list', () => {

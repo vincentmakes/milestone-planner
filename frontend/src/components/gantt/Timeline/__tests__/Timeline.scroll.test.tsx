@@ -15,6 +15,8 @@ import { generateTimelineCells, generateTimelineHeaders } from '../../utils';
 import { calculateTodayScrollLeft } from '../../utils/timeline';
 import { resetAllStores, useAppStore, useUIStore, useViewStore } from '@/stores';
 import { formatDateISO } from '@/utils/date';
+import { makeUser } from '@/test/factories';
+import { USER_DEFAULTS } from '@/test/permissionFixtures';
 import { selectShowWeekends } from '@/utils/instanceSettings';
 import type { TimelineCell } from '../../utils';
 import type { ViewMode } from '@/types';
@@ -158,12 +160,30 @@ describe('Timeline triggers', () => {
   });
 
   it('jumps instantly (and syncs) when an overview panel is open, clamping past the end', async () => {
+    // A plain user who manages no project: the panel follows the view permission
+    useAppStore.setState({ currentUser: makeUser({ id: 9, role: 'user' }) });
     useViewStore.setState({ showStaffOverview: true });
     const { scroller } = renderTimeline();
     await nextFrame();
     act(() => useUIStore.getState().triggerScrollToDate('2099-01-01'));
     expect(scroller.scrollTo).not.toHaveBeenCalled();
     expect(scroller.scrollLeft).toBe((marchCells.length - 1) * CW - 150);
+  });
+
+  it('scrolls smoothly, as with no panel, when the open panel is one the user may not see', async () => {
+    // The flag is persisted per browser; the role has lost the Staff & Calendar
+    // view since, so GanttContainer renders no panel and nothing is synced.
+    useAppStore.setState({
+      currentUser: makeUser({ id: 9, role: 'user', permissions: USER_DEFAULTS.filter((key) => key !== 'views.staff') }),
+    });
+    useViewStore.setState({ showStaffOverview: true });
+    const { scroller } = renderTimeline();
+    await nextFrame();
+    act(() => useUIStore.getState().triggerScrollToDate('2026-03-20'));
+    expect(scroller.scrollTo).toHaveBeenCalledWith({
+      left: Math.max(0, indexOf(marchCells, '2026-03-20') * CW - 150),
+      behavior: 'smooth',
+    });
   });
 
   it('centres today on request', async () => {
@@ -176,6 +196,7 @@ describe('Timeline triggers', () => {
       behavior: 'smooth',
     });
 
+    act(() => useAppStore.setState({ currentUser: makeUser({ id: 9, role: 'user' }) }));
     act(() => useViewStore.setState({ showEquipmentOverview: true }));
     act(() => useUIStore.getState().triggerScrollToToday());
     expect(scroller.scrollLeft).toBe(Math.max(0, today * CW - 300 + CW / 2));

@@ -178,9 +178,11 @@ export function canManageAbsencesOf(
 }
 
 /**
- * Whether the user manages at least one of the given projects. Used for the
- * resource overview panels and resource dragging, which only make sense when
- * there is a project to drop onto.
+ * Whether the user manages at least one of the given projects. Used for
+ * resource dragging (the Staff panel, `useResourceDragDrop`), which only
+ * makes sense when there is a project to drop onto. It no longer decides who
+ * *sees* the overview panels docked under the Gantt: since 2.7.0 that is the
+ * view permission (`views.staff` / `views.equipment`, `useOverviewPanels`).
  */
 export function canManageAnyProject(
   user: UserLike | null | undefined,

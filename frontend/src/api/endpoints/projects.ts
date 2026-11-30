@@ -13,6 +13,7 @@ import type {
   UpdatePhaseRequest,
   Subphase,
   CreateSubphaseRequest,
+  UpdateSubphaseRequest,
   StaffAssignment,
   AssignmentApproval,
   PendingBookingResponse,
@@ -144,6 +145,9 @@ export async function updatePhase(phaseId: number, data: UpdatePhaseRequest): Pr
   if (data.completion !== undefined) {
     backendData.completion = data.completion;
   }
+  if (data.weekday_move !== undefined) {
+    backendData.weekday_move = data.weekday_move;
+  }
   
   return apiPut<Phase>(`/api/phases/${phaseId}`, backendData);
 }
@@ -218,7 +222,7 @@ export async function createChildSubphase(
 /**
  * Update a subphase
  */
-export async function updateSubphase(subphaseId: number, data: Partial<CreateSubphaseRequest>): Promise<Subphase> {
+export async function updateSubphase(subphaseId: number, data: UpdateSubphaseRequest): Promise<Subphase> {
   return apiPut<Subphase>(`/api/subphases/${subphaseId}`, data);
 }
 

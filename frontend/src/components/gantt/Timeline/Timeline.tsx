@@ -8,9 +8,9 @@
 
 import { forwardRef, useRef, useEffect, useCallback } from 'react';
 import { useUIStore } from '@/stores/uiStore';
-import { useViewStore } from '@/stores/viewStore';
 import { useCtrlScrollZoom } from '@/hooks/useCtrlScrollZoom';
 import { useTimelinePosition } from '@/hooks/useTimelinePosition';
+import { useOverviewPanels } from '@/hooks/useOverviewPanels';
 import { TimelineHeader } from './TimelineHeader';
 import { TimelineBody } from './TimelineBody';
 import { useTimelineScrollSync } from '@/contexts/TimelineScrollContext';
@@ -44,8 +44,8 @@ export const Timeline = forwardRef<HTMLDivElement, TimelineProps>(
     const clearScrollToDateTrigger = useUIStore((s) => s.clearScrollToDateTrigger);
     const zoomTrigger = useUIStore((s) => s.zoomTrigger);
     const clearZoomTrigger = useUIStore((s) => s.clearZoomTrigger);
-    const showStaffOverview = useViewStore((s) => s.showStaffOverview);
-    const showEquipmentOverview = useViewStore((s) => s.showEquipmentOverview);
+    // The panel actually showing (open and allowed), as GanttContainer renders it
+    const { showAny: showAnyOverview } = useOverviewPanels();
     const lastZoomTimestampRef = useRef<number>(0);
     
 
@@ -53,7 +53,6 @@ export const Timeline = forwardRef<HTMLDivElement, TimelineProps>(
     useCtrlScrollZoom({ containerRef: horizontalScrollRef, cellWidth });
     
     // Register for scroll sync when any overview panel is shown
-    const showAnyOverview = showStaffOverview || showEquipmentOverview;
     const { handleScroll: handleSyncScroll, syncScrollPosition } = useTimelineScrollSync(
       'gantt-timeline', 
       horizontalScrollRef, 

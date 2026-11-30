@@ -62,7 +62,7 @@ The **General** section holds the theme picker and, for roles with **Edit instan
 |---------|-------------|
 | Default View | Initial timeline granularity: Week, Month, Quarter, or Year |
 | Week Starts On | Monday or Sunday |
-| Show Weekends | Display Saturday and Sunday columns in the timeline (display only: whether they count as working days is the next setting) |
+| Show Weekends | Display Saturday and Sunday columns in the timeline (display only: whether they count as working days is the next setting). Off, a bar dragged on the Gantt chart [moves by weekdays](gantt-charts.md#moving-with-the-weekends-hidden) and keeps its width |
 | Weekends are working days | Count Saturday and Sunday as working days in dashboards, capacity and availability. Off by default: Monday to Friday only |
 | Auto-expand Projects | Automatically expand all projects on load |
 
@@ -86,7 +86,7 @@ The **General** section holds the theme picker and, for roles with **Edit instan
 
 | Setting | What it does | Default |
 |---------|--------------|---------|
-| **Open the Gantt with** | *Nothing*, *Staff panel* or *Equipment panel*: the [resource panel](gantt-charts.md#resource-panels) docked under the Gantt chart each time someone opens it — for everyone who may see the panels (people who can edit any project, and project managers). They can close it for the rest of their visit. *Nothing* leaves each browser's own choice | Nothing |
+| **Open the Gantt with** | *Nothing*, *Staff panel* or *Equipment panel*: the [resource panel](gantt-charts.md#resource-panels) docked under the Gantt chart each time someone opens it — for everyone who may see that panel (whoever may open the Staff & Calendar view, or the Equipment view). They can close it for the rest of their visit. *Nothing* leaves each browser's own choice | Nothing |
 | **Staff panel skills** | The Staff panel below the Gantt chart opens showing only people with one of the ticked [skills](#skills-management); the Staff view opens unfiltered. None ticked shows everyone | None |
 | **Equipment panel types** | The Equipment panel below the Gantt chart opens showing only the ticked [equipment types](#equipment-types); the Equipment view opens unfiltered. None ticked shows all equipment | None |
 | **Kanban board** | Turns the [Kanban board](kanban-board.md) on or off for the whole workspace | On |
@@ -157,7 +157,7 @@ Some permissions worth knowing:
 | **Assign and manage anyone** | Book, change and remove anyone's assignments. People with it (and project managers on their projects) never need approval for their own bookings |
 | **See colleagues' absences** | See the absences of people at your sites; without it, only your own |
 | **Change user roles** | Give people a role — but only a role whose permissions you hold yourself |
-| **Kanban board**, **Dashboards**, **Staff & Calendar**, **Equipment view**, **Cross-site view**, **Archived projects** | Show the matching view in the sidebar; without them it is hidden. **Dashboards** (Superuser and User by default) opens the [Dashboards](dashboards.md) view with the dashboards shared with the role or with everyone |
+| **Kanban board**, **Dashboards**, **Staff & Calendar**, **Equipment view**, **Cross-site view**, **Archived projects** | Show the matching view in the sidebar; without them it is hidden. **Staff & Calendar** and **Equipment view** also decide who may dock that view as a [panel below the Gantt chart](gantt-charts.md#resource-panels). **Dashboards** (Superuser and User by default) opens the [Dashboards](dashboards.md) view with the dashboards shared with the role or with everyone |
 | **Manage dashboards** | Create, edit, share and delete your own [dashboards](dashboards.md#building-a-dashboard). Superuser by default; administrators may change or delete any dashboard |
 | **What-If mode** | Show the What-If toggle on the Gantt chart |
 | **Audit log** | Open the [audit log](../admin-guide/audit-log.md) from **Settings → General → Data management**. Administrators only, by default; grant it to a compliance role without making anyone an administrator |

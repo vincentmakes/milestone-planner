@@ -7,6 +7,10 @@
  *   3. Diff the previous live state against the restored snapshot and
  *      `savePendingUpdates(...)` so the change is persisted to the server.
  *
+ * An entry recorded by a weekday drag (`weekdayMove`) restores its cards with
+ * `weekday_move`, so the server moves their booking segments back by weekdays
+ * instead of clamping them (diffProjects).
+ *
  * On persistence failure the projects are reloaded from the server (matching
  * the existing reload-on-error pattern in useDragAndDrop / useResize) and the
  * undo history is cleared (snapshots become invalid relative to server truth).
@@ -35,7 +39,7 @@ export function useUndoRedo() {
     const target = useUndoStore.getState().popUndo(projects);
     if (!target) return;
 
-    const updates = diffProjects(projects, target.projects);
+    const updates = diffProjects(projects, target.projects, { weekdayMove: target.weekdayMove });
     setProjects(target.projects);
 
     if (updates.length === 0) return;
@@ -52,7 +56,7 @@ export function useUndoRedo() {
     const target = useUndoStore.getState().popRedo(projects);
     if (!target) return;
 
-    const updates = diffProjects(projects, target.projects);
+    const updates = diffProjects(projects, target.projects, { weekdayMove: target.weekdayMove });
     setProjects(target.projects);
 
     if (updates.length === 0) return;

@@ -19,7 +19,7 @@ import { TimelineScrollProvider } from '@/contexts/TimelineScrollContext';
 import { StaffView } from '@/components/views/StaffView/StaffView';
 import { EquipmentView } from '@/components/views/EquipmentView/EquipmentView';
 import { orderSiteProjects, setProjectOrder, moveProjectInOrder } from '@/utils/storage';
-import { canManageAnyProject } from '@/utils/permissions';
+import { useOverviewPanels } from '@/hooks/useOverviewPanels';
 import { ganttDefaultPanel, selectShowWeekends } from '@/utils/instanceSettings';
 import styles from './GanttContainer.module.css';
 
@@ -35,24 +35,21 @@ export function GanttContainer() {
   const bankHolidays = useAppStore((s) => s.bankHolidays);
   // Company events narrowed by the header team filter
   const { events: companyEvents, eventDates: companyEventDates } = useTeamFilteredCompanyEvents();
-  const currentUser = useAppStore((s) => s.currentUser);
   const showWeekends = useAppStore(selectShowWeekends);
   const viewMode = useViewStore((s) => s.viewMode);
   const currentDate = useViewStore((s) => s.currentDate);
   const cellWidth = useViewStore((s) => s.cellWidth);
-  const showStaffOverview = useViewStore((s) => s.showStaffOverview);
-  const showEquipmentOverview = useViewStore((s) => s.showEquipmentOverview);
   const customColumns = useCustomColumnStore((s) => s.customColumns);
   const showAllCustomColumns = useCustomColumnStore((s) => s.showAllCustomColumns);
   const hiddenCustomColumns = useCustomColumnStore((s) => s.hiddenCustomColumns);
 
-  // Overview panels exist to drag resources onto projects, so anyone who
-  // manages at least one project gets them (same rule as the Header dropdown).
-  const canShowOverview = canManageAnyProject(currentUser, projects);
+  // The overview panels are the Staff & Calendar / Equipment views, docked:
+  // whoever may open the view may dock it (same rule as the Header dropdown).
+  const { canStaff, canEquipment, showStaffPanel, showEquipmentPanel, showAny: showAnyOverview } = useOverviewPanels();
 
   // The admin's default overview panel (Settings → Features & defaults),
   // opened once per mount — every time the Gantt is opened — for those who
-  // get the panels. Waits for the settings to load; afterwards a settings
+  // may see that panel. Waits for the settings to load; afterwards a settings
   // refetch must not reopen a panel the user closed. `none` leaves the
   // per-browser choice alone.
   const settingsLoaded = useAppStore((s) => s.instanceSettings !== null);
@@ -62,11 +59,15 @@ export function GanttContainer() {
   const defaultPanelApplied = useRef(false);
   // Before paint, so the panel does not appear a frame late.
   useLayoutEffect(() => {
-    if (defaultPanelApplied.current || !settingsLoaded || !canShowOverview) return;
+    if (defaultPanelApplied.current || !settingsLoaded) return;
+    // Not (yet) allowed: nothing opens, and the default stays unapplied so a
+    // user loaded after the settings still gets it.
+    if (defaultPanel === 'staff' && !canStaff) return;
+    if (defaultPanel === 'equipment' && !canEquipment) return;
     defaultPanelApplied.current = true;
     if (defaultPanel === 'staff') setShowStaffOverview(true);
     else if (defaultPanel === 'equipment') setShowEquipmentOverview(true);
-  }, [settingsLoaded, defaultPanel, canShowOverview, setShowStaffOverview, setShowEquipmentOverview]);
+  }, [settingsLoaded, defaultPanel, canStaff, canEquipment, setShowStaffOverview, setShowEquipmentOverview]);
   
   // Track project order changes to trigger re-sorting
   const [projectOrderVersion, setProjectOrderVersion] = useState(0);
@@ -195,11 +196,6 @@ export function GanttContainer() {
     document.body.style.userSelect = 'none';
   };
 
-  // Determine which overview panel to show (only one at a time, mutual exclusivity handled in store)
-  const showStaffPanel = canShowOverview && showStaffOverview;
-  const showEquipmentPanel = canShowOverview && showEquipmentOverview;
-  const showAnyOverview = showStaffPanel || showEquipmentPanel;
-  
   // Account for the 4px resizer in total panel width
   const RESIZER_WIDTH = 4;
   

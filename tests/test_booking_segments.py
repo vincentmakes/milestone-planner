@@ -1,7 +1,7 @@
 """
 The shared date rule of unlinked booking segments (app/services/booking_segments.py).
 
-FIT_CASES and OVERLAP_CASES are the contract: the frontend mirror
+FIT_CASES, WEEKDAY_FIT_CASES and OVERLAP_CASES are the contract: the frontend mirror
 (frontend/src/utils/bookingSegments.ts) runs the SAME case lists in
 frontend/src/utils/__tests__/bookingSegmentsMirror.test.ts. Change one, change
 both -- keep them plain tuples of ISO day strings so they copy over verbatim.
@@ -113,6 +113,81 @@ FIT_CASES: list[tuple[str, str, str, str, str, list[tuple[str, str]], list[tuple
     (
         "no segments",
         "2026-03-02", "2026-03-13", "2026-03-09", "2026-03-20",
+        [],
+        [],
+    ),
+]  # fmt: skip
+
+# The same shape as FIT_CASES, fitted with ``weekday_move=True``: the card was
+# dragged on a Gantt whose weekends are hidden, so it and its segments move by
+# whole Monday-to-Friday days and keep the weekdays they cover. 2 March 2026
+# is a Monday; 7 and 8 March are the weekend.
+WEEKDAY_FIT_CASES: list[
+    tuple[str, str, str, str, str, list[tuple[str, str]], list[tuple[str, str]]]
+] = [
+    (
+        "one column forward: every segment keeps its weekdays",
+        "2026-03-02", "2026-03-06", "2026-03-03", "2026-03-09",
+        [("2026-03-02", "2026-03-03"), ("2026-03-04", "2026-03-05"), ("2026-03-06", "2026-03-06")],
+        [("2026-03-03", "2026-03-04"), ("2026-03-05", "2026-03-06"), ("2026-03-09", "2026-03-09")],
+    ),
+    (
+        "a whole week forward: the same as the calendar move",
+        "2026-03-02", "2026-03-06", "2026-03-09", "2026-03-13",
+        [("2026-03-03", "2026-03-05")],
+        [("2026-03-10", "2026-03-12")],
+    ),
+    (
+        "two columns backward, over a weekend",
+        "2026-03-09", "2026-03-13", "2026-03-05", "2026-03-11",
+        [("2026-03-09", "2026-03-10"), ("2026-03-13", "2026-03-13")],
+        [("2026-03-05", "2026-03-06"), ("2026-03-11", "2026-03-11")],
+    ),
+    (
+        "same calendar length, still moved by weekdays: Friday goes to Monday, not Saturday",
+        "2026-03-05", "2026-03-10", "2026-03-06", "2026-03-11",
+        [("2026-03-06", "2026-03-06"), ("2026-03-05", "2026-03-06")],
+        [("2026-03-09", "2026-03-09"), ("2026-03-06", "2026-03-09")],
+    ),
+    (
+        "a segment over the whole card follows it",
+        "2026-03-02", "2026-03-06", "2026-03-04", "2026-03-10",
+        [("2026-03-02", "2026-03-06")],
+        [("2026-03-04", "2026-03-10")],
+    ),
+    (
+        "a segment across a weekend keeps its weekdays",
+        "2026-03-02", "2026-03-13", "2026-03-03", "2026-03-16",
+        [("2026-03-05", "2026-03-10"), ("2026-03-06", "2026-03-09")],
+        [("2026-03-06", "2026-03-11"), ("2026-03-09", "2026-03-10")],
+    ),
+    (
+        "backward across a month boundary",
+        "2026-03-02", "2026-03-06", "2026-02-26", "2026-03-04",
+        [("2026-03-02", "2026-03-04")],
+        [("2026-02-26", "2026-03-02")],
+    ),
+    (
+        "a weekend-only segment counts as the Monday after, then is clamped into the card",
+        "2026-03-02", "2026-03-07", "2026-03-03", "2026-03-09",
+        [("2026-03-07", "2026-03-07")],
+        [("2026-03-09", "2026-03-09")],
+    ),
+    (
+        "the flag on a resized card: moved as many weekdays as its start, then clamped",
+        "2026-03-02", "2026-03-13", "2026-03-04", "2026-03-06",
+        [("2026-03-03", "2026-03-05"), ("2026-03-09", "2026-03-11")],
+        [("2026-03-05", "2026-03-06"), ("2026-03-04", "2026-03-06")],
+    ),
+    (
+        "identity: unchanged card dates, segments as they are",
+        "2026-03-02", "2026-03-13", "2026-03-02", "2026-03-13",
+        [("2026-03-03", "2026-03-05"), ("2026-03-06", "2026-03-09")],
+        [("2026-03-03", "2026-03-05"), ("2026-03-06", "2026-03-09")],
+    ),
+    (
+        "no segments",
+        "2026-03-02", "2026-03-06", "2026-03-03", "2026-03-09",
         [],
         [],
     ),
@@ -317,6 +392,55 @@ def test_fitted_segments_are_valid_and_inside_the_card(
         _d(old_start), _d(old_end), card_start, card_end, [(_d(s), _d(e)) for s, e in segments]
     ):
         assert card_start <= start <= end <= card_end
+
+
+@pytest.mark.parametrize(
+    ("name", "old_start", "old_end", "new_start", "new_end", "segments", "expected"),
+    WEEKDAY_FIT_CASES,
+    ids=[case[0] for case in WEEKDAY_FIT_CASES],
+)
+def test_fit_segments_to_card_on_a_weekday_move(
+    name, old_start, old_end, new_start, new_end, segments, expected
+):
+    card_start, card_end = _d(new_start), _d(new_end)
+    result = fit_segments_to_card(
+        _d(old_start),
+        _d(old_end),
+        card_start,
+        card_end,
+        [(_d(s), _d(e)) for s, e in segments],
+        weekday_move=True,
+    )
+    assert result == [(_d(s), _d(e)) for s, e in expected]
+    for start, end in result:
+        assert card_start <= start <= end <= card_end
+
+
+def test_the_weekday_move_is_off_unless_asked_for():
+    # Monday-to-Friday moved to Tuesday-to-Monday is a longer card by the
+    # calendar: without the flag the segments are clamped where they are.
+    args = (
+        _d("2026-03-02"),
+        _d("2026-03-06"),
+        _d("2026-03-03"),
+        _d("2026-03-09"),
+        [(_d("2026-03-02"), _d("2026-03-03")), (_d("2026-03-06"), _d("2026-03-06"))],
+    )
+    assert fit_segments_to_card(*args) == [
+        (_d("2026-03-03"), _d("2026-03-03")),
+        (_d("2026-03-06"), _d("2026-03-06")),
+    ]
+    assert fit_segments_to_card(*args, weekday_move=False) == fit_segments_to_card(*args)
+    assert fit_segments_to_card(*args, weekday_move=True) == [
+        (_d("2026-03-03"), _d("2026-03-04")),
+        (_d("2026-03-09"), _d("2026-03-09")),
+    ]
+
+
+def test_the_shared_fit_tables_are_whole():
+    # The TypeScript mirror asserts the same lengths.
+    assert len(FIT_CASES) == 16
+    assert len(WEEKDAY_FIT_CASES) == 11
 
 
 def test_identity_returns_a_new_list():
