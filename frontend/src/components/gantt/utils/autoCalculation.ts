@@ -16,9 +16,10 @@
 
 import type { Project, Phase, Subphase, Dependency, DependencyType, StaffAssignment, StaffAssignmentLevel, EquipmentAssignment } from '@/types';
 import { updatePhase, updateSubphase, updateProject, updateStaffAssignment, updateEquipmentAssignment } from '@/api/endpoints/projects';
-import { parseLocalDate, formatLocalDate, toDateOnly } from '@/utils/date';
+import { addDaysToDateString, parseLocalDate, formatLocalDate, toDateOnly } from '@/utils/date';
 import { isPendingAssignment } from '@/utils/kanbanCards';
-import { fitCardBookingRows } from '@/utils/bookingSegments';
+import { fitCardBookingRows, type FitOptions } from '@/utils/bookingSegments';
+import { shiftSpanByWeekdays } from '@/utils/workingDays';
 
 // Accumulated updates to batch save to server
 export interface PendingUpdate {
@@ -53,6 +54,12 @@ export interface PendingUpdate {
    * link created or removed after the snapshot is restored on the server too.
    */
   dependencies?: Dependency[];
+  /**
+   * Phase/subphase only: the card was moved by whole weekdays (a drag with
+   * the weekends hidden), sent as `weekday_move` so the server moves the
+   * card's unlinked booking segments the same way.
+   */
+  weekday_move?: boolean;
 }
 
 // Every model date string is parsed with parseLocalDate (local midnight) and
@@ -61,42 +68,67 @@ export interface PendingUpdate {
 const formatDateLocal = formatLocalDate;
 
 /**
- * Move project-level staff assignments by offset (they have dates of their
- * own). Pending rows are own bookings awaiting approval: they keep their
+ * How far a drag moved a bar, and everything that moves with it: calendar
+ * days, or weekdays on a timeline whose weekends are hidden (week / month
+ * zoom with *Show Weekends* off), where one column is one Monday-to-Friday
+ * day and a bar keeps the weekdays it covers, not its calendar length.
+ */
+export interface SpanMove {
+  unit: 'days' | 'weekdays';
+  amount: number;
+}
+
+/** A plain number is a calendar-day offset (the callers before 2.7.0). */
+function asSpanMove(move: number | SpanMove): SpanMove {
+  return typeof move === 'number' ? { unit: 'days', amount: move } : move;
+}
+
+/** `[start, end]` moved by `move`; `YYYY-MM-DD` out. */
+export function moveSpan(start: string, end: string, move: SpanMove): { start: string; end: string } {
+  if (move.unit === 'weekdays') return shiftSpanByWeekdays(start, end, move.amount);
+  return { start: addDaysToDateString(start, move.amount), end: addDaysToDateString(end, move.amount) };
+}
+
+/** What a card update and its booking fit carry on a weekday move. */
+function weekdayFlag(move: SpanMove): { weekday_move?: boolean } {
+  return move.unit === 'weekdays' ? { weekday_move: true } : {};
+}
+
+/** Whether a booking row has two readable dates (legacy rows may not). */
+function hasValidDates(kind: string, assignment: { id: number; start_date: string; end_date: string }): boolean {
+  if (!assignment.start_date || !assignment.end_date) {
+    console.warn(`[autoCalculation] Skipping ${kind} assignment ${assignment.id} - missing dates`);
+    return false;
+  }
+  if (
+    isNaN(parseLocalDate(assignment.start_date).getTime()) ||
+    isNaN(parseLocalDate(assignment.end_date).getTime())
+  ) {
+    console.warn(`[autoCalculation] Skipping ${kind} assignment ${assignment.id} - invalid dates`);
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Move project-level staff assignments (they have dates of their own).
+ * Pending rows are own bookings awaiting approval: they keep their
  * requested dates (an editor's write on one is refused by the server).
  * Phase / subphase rows follow their card through `fitCardBookings`.
  */
 function moveStaffAssignmentsByOffset(
   assignments: StaffAssignment[],
-  dayOffset: number,
+  move: SpanMove,
   pendingUpdates: PendingUpdate[]
 ): void {
   for (const assignment of assignments) {
     if (isPendingAssignment(assignment)) continue;
-    // Skip assignments without valid dates
-    if (!assignment.start_date || !assignment.end_date) {
-      console.warn(`[autoCalculation] Skipping staff assignment ${assignment.id} - missing dates`);
-      continue;
-    }
-    
-    const oldStart = parseLocalDate(assignment.start_date);
-    const oldEnd = parseLocalDate(assignment.end_date);
-    
-    // Skip if dates are invalid
-    if (isNaN(oldStart.getTime()) || isNaN(oldEnd.getTime())) {
-      console.warn(`[autoCalculation] Skipping staff assignment ${assignment.id} - invalid dates`);
-      continue;
-    }
-    
-    const newStart = new Date(oldStart);
-    newStart.setDate(newStart.getDate() + dayOffset);
-    
-    const newEnd = new Date(oldEnd);
-    newEnd.setDate(newEnd.getDate() + dayOffset);
-    
-    assignment.start_date = formatDateLocal(newStart);
-    assignment.end_date = formatDateLocal(newEnd);
-    
+    if (!hasValidDates('staff', assignment)) continue;
+
+    const moved = moveSpan(assignment.start_date, assignment.end_date, move);
+    assignment.start_date = moved.start;
+    assignment.end_date = moved.end;
+
     pendingUpdates.push({
       type: 'staffAssignment',
       id: assignment.id,
@@ -113,49 +145,37 @@ function moveStaffAssignmentsByOffset(
  * locally: the client half of the server's card PUT (`fit_segments_to_card`,
  * mirrored by utils/bookingSegments.ts). Linked rows take the card's dates,
  * unlinked segments (pending ones included) are translated (same duration)
- * or clamped. No update is emitted for them: the server fits the card's
- * segments itself in the card PUT (`approvals.fit_card_bookings`), and the
- * mirror rule makes the local copy end up identical, so a segment PUT would
- * only repeat it (and be refused for a role that may edit the card but not
- * others' bookings).
+ * or clamped -- or moved by weekdays when the card was (`options.weekdayMove`,
+ * which must match the `weekday_move` its PUT sends). No update is emitted
+ * for them: the server fits the card's segments itself in the card PUT
+ * (`approvals.fit_card_bookings`), and the mirror rule makes the local copy
+ * end up identical, so a segment PUT would only repeat it (and be refused for
+ * a role that may edit the card but not others' bookings).
  */
-export function fitCardBookings(card: Phase | Subphase, oldStart: string, oldEnd: string): void {
-  fitCardBookingRows(card, oldStart, oldEnd);
+export function fitCardBookings(
+  card: Phase | Subphase,
+  oldStart: string,
+  oldEnd: string,
+  options: FitOptions = {}
+): void {
+  fitCardBookingRows(card, oldStart, oldEnd, options);
 }
 
 /**
- * Move equipment assignments by offset
+ * Move equipment assignments (they have dates of their own)
  */
 function moveEquipmentAssignmentsByOffset(
   assignments: EquipmentAssignment[],
-  dayOffset: number,
+  move: SpanMove,
   pendingUpdates: PendingUpdate[]
 ): void {
   for (const assignment of assignments) {
-    // Skip assignments without valid dates
-    if (!assignment.start_date || !assignment.end_date) {
-      console.warn(`[autoCalculation] Skipping equipment assignment ${assignment.id} - missing dates`);
-      continue;
-    }
-    
-    const oldStart = parseLocalDate(assignment.start_date);
-    const oldEnd = parseLocalDate(assignment.end_date);
-    
-    // Skip if dates are invalid
-    if (isNaN(oldStart.getTime()) || isNaN(oldEnd.getTime())) {
-      console.warn(`[autoCalculation] Skipping equipment assignment ${assignment.id} - invalid dates`);
-      continue;
-    }
-    
-    const newStart = new Date(oldStart);
-    newStart.setDate(newStart.getDate() + dayOffset);
-    
-    const newEnd = new Date(oldEnd);
-    newEnd.setDate(newEnd.getDate() + dayOffset);
-    
-    assignment.start_date = formatDateLocal(newStart);
-    assignment.end_date = formatDateLocal(newEnd);
-    
+    if (!hasValidDates('equipment', assignment)) continue;
+
+    const moved = moveSpan(assignment.start_date, assignment.end_date, move);
+    assignment.start_date = moved.start;
+    assignment.end_date = moved.end;
+
     pendingUpdates.push({
       type: 'equipmentAssignment',
       id: assignment.id,
@@ -166,108 +186,98 @@ function moveEquipmentAssignmentsByOffset(
 }
 
 /**
- * Move all children (subphases) by a given number of days
- * Used when parent is dragged - children should move with it
- * Also moves staff and equipment assignments
+ * Move all children (subphases) with their dragged parent: by a number of
+ * calendar days, or by a `SpanMove` (weekdays when the weekends are hidden).
+ * Also moves staff and equipment assignments.
  */
 export function moveChildrenByOffset(
   children: Subphase[],
-  dayOffset: number,
+  offset: number | SpanMove,
   pendingUpdates: PendingUpdate[]
 ): void {
+  const move = asSpanMove(offset);
   for (const child of children) {
     const previousStart = child.start_date;
     const previousEnd = child.end_date;
-    const oldStart = parseLocalDate(child.start_date);
-    const oldEnd = parseLocalDate(child.end_date);
-    
-    const newStart = new Date(oldStart);
-    newStart.setDate(newStart.getDate() + dayOffset);
-    
-    const newEnd = new Date(oldEnd);
-    newEnd.setDate(newEnd.getDate() + dayOffset);
-    
-    child.start_date = formatDateLocal(newStart);
-    child.end_date = formatDateLocal(newEnd);
-    
+    const moved = moveSpan(previousStart, previousEnd, move);
+
+    child.start_date = moved.start;
+    child.end_date = moved.end;
+
     pendingUpdates.push({
       type: 'subphase',
       id: child.id,
       start_date: child.start_date,
       end_date: child.end_date,
+      ...weekdayFlag(move),
     });
-    
+
     // Staff bookings on this subphase, locally: linked rows follow it,
     // unlinked segments move with it (the server does the same in its PUT).
-    fitCardBookings(child, previousStart, previousEnd);
-    
+    fitCardBookings(child, previousStart, previousEnd, { weekdayMove: move.unit === 'weekdays' });
+
     // Move equipment assignments on this subphase
     if (child.equipmentAssignments?.length) {
-      moveEquipmentAssignmentsByOffset(child.equipmentAssignments, dayOffset, pendingUpdates);
+      moveEquipmentAssignmentsByOffset(child.equipmentAssignments, move, pendingUpdates);
     }
-    
+
     // Recursively move nested children
     if (child.children?.length) {
-      moveChildrenByOffset(child.children, dayOffset, pendingUpdates);
+      moveChildrenByOffset(child.children, move, pendingUpdates);
     }
   }
 }
 
 /**
- * Move all phases and their children by a given number of days
- * Used when project is dragged - all phases should move with it
- * Also moves all staff and equipment assignments
+ * Move all phases and their children with the dragged project: by a number
+ * of calendar days, or by a `SpanMove` (weekdays when the weekends are
+ * hidden). Also moves all staff and equipment assignments.
  */
 export function movePhasesWithProject(
   project: Project,
-  dayOffset: number,
+  offset: number | SpanMove,
   pendingUpdates: PendingUpdate[]
 ): void {
+  const move = asSpanMove(offset);
   for (const phase of project.phases ?? []) {
     const previousStart = phase.start_date;
     const previousEnd = phase.end_date;
-    const oldStart = parseLocalDate(phase.start_date);
-    const oldEnd = parseLocalDate(phase.end_date);
-    
-    const newStart = new Date(oldStart);
-    newStart.setDate(newStart.getDate() + dayOffset);
-    
-    const newEnd = new Date(oldEnd);
-    newEnd.setDate(newEnd.getDate() + dayOffset);
-    
-    phase.start_date = formatDateLocal(newStart);
-    phase.end_date = formatDateLocal(newEnd);
-    
+    const moved = moveSpan(previousStart, previousEnd, move);
+
+    phase.start_date = moved.start;
+    phase.end_date = moved.end;
+
     pendingUpdates.push({
       type: 'phase',
       id: phase.id,
       start_date: phase.start_date,
       end_date: phase.end_date,
+      ...weekdayFlag(move),
     });
-    
+
     // Staff bookings on this phase, locally: linked rows follow it, unlinked
     // segments move with it (the server does the same in its PUT).
-    fitCardBookings(phase, previousStart, previousEnd);
-    
+    fitCardBookings(phase, previousStart, previousEnd, { weekdayMove: move.unit === 'weekdays' });
+
     // Move equipment assignments on this phase
     if (phase.equipmentAssignments?.length) {
-      moveEquipmentAssignmentsByOffset(phase.equipmentAssignments, dayOffset, pendingUpdates);
+      moveEquipmentAssignmentsByOffset(phase.equipmentAssignments, move, pendingUpdates);
     }
-    
+
     // Move all subphases of this phase
     if (phase.children?.length) {
-      moveChildrenByOffset(phase.children, dayOffset, pendingUpdates);
+      moveChildrenByOffset(phase.children, move, pendingUpdates);
     }
   }
-  
+
   // Move project-level staff assignments
   if (project.staffAssignments?.length) {
-    moveStaffAssignmentsByOffset(project.staffAssignments, dayOffset, pendingUpdates);
+    moveStaffAssignmentsByOffset(project.staffAssignments, move, pendingUpdates);
   }
-  
+
   // Move project-level equipment assignments
   if (project.equipmentAssignments?.length) {
-    moveEquipmentAssignmentsByOffset(project.equipmentAssignments, dayOffset, pendingUpdates);
+    moveEquipmentAssignmentsByOffset(project.equipmentAssignments, move, pendingUpdates);
   }
 }
 
@@ -753,12 +763,14 @@ function persistPendingUpdate(update: PendingUpdate): Promise<unknown> {
         start_date: update.start_date,
         end_date: update.end_date,
         ...(update.dependencies !== undefined ? { dependencies: update.dependencies } : {}),
+        ...(update.weekday_move ? { weekday_move: true } : {}),
       });
     case 'subphase':
       return updateSubphase(update.id, {
         start_date: update.start_date,
         end_date: update.end_date,
         ...(update.dependencies !== undefined ? { dependencies: update.dependencies } : {}),
+        ...(update.weekday_move ? { weekday_move: true } : {}),
       });
     case 'project':
       return updateProject(update.id, {

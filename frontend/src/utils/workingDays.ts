@@ -15,11 +15,21 @@
  * (`tests/test_working_days.py` ↔ `utils/__tests__/workingDayMirror.test.ts`)
  * — change one, change both.
  *
+ * **Weekday arithmetic** (2.7.0) is a second, separate rule: `addWeekdays`,
+ * `weekdaysBetween` and `shiftSpanByWeekdays` always mean Monday to Friday,
+ * whatever `weekend_working_days` says. They describe the columns of a Gantt
+ * whose weekends are hidden (*Show Weekends* off): moving a bar there is a
+ * shift by whole weekdays (`useDragAndDrop`), and the card PUT's
+ * `weekday_move` flag has the server move the card's booking segments the
+ * same way. Mirror of `add_weekdays` / `weekdays_between` /
+ * `shift_span_by_weekdays`, with the shared `WEEKDAY_ADD_CASES`,
+ * `WEEKDAYS_BETWEEN_CASES` and `WEEKDAY_SHIFT_CASES`.
+ *
  * Dates are model date strings (`YYYY-MM-DD`, or the midnight ISO form),
  * read through `parseLocalDate` — never `new Date(str)`.
  */
 
-import { daysBetweenDateStrings, parseLocalDate, toDateOnly } from './date';
+import { addDaysToDateString, daysBetweenDateStrings, parseLocalDate, toDateOnly } from './date';
 
 /**
  * Working days in a calendar week, by the setting (the backend's
@@ -74,4 +84,56 @@ export function countWorkingDays(
     if (day >= first && day <= last && isWorkingDay(day, weekendsWorking)) inside++;
   }
   return total - inside;
+}
+
+/** A Monday: day 0 of the weekday sequence below. */
+const WEEKDAY_EPOCH = '1970-01-05';
+/** Monday to Friday, the columns of a timeline whose weekends are hidden. */
+const WEEKDAYS_PER_WEEK = 5;
+
+/**
+ * The position of `dateStr` in the unbroken sequence of Monday-to-Friday days
+ * (a Saturday or Sunday counts as the Monday after it, where a hidden weekend
+ * day is drawn).
+ */
+function weekdayIndex(dateStr: string): number {
+  const days = daysBetweenDateStrings(WEEKDAY_EPOCH, dateStr);
+  const week = Math.floor(days / 7);
+  const weekday = days - week * 7;
+  if (weekday >= WEEKDAYS_PER_WEEK) return (week + 1) * WEEKDAYS_PER_WEEK;
+  return week * WEEKDAYS_PER_WEEK + weekday;
+}
+
+/**
+ * The Monday-to-Friday day `n` weekdays after `dateStr` (before it for a
+ * negative `n`). A weekend day is first taken as the Monday after it, so
+ * `addWeekdays(saturday, 0)` is that Monday.
+ */
+export function addWeekdays(dateStr: string, n: number): string {
+  const index = weekdayIndex(dateStr) + n;
+  const week = Math.floor(index / WEEKDAYS_PER_WEEK);
+  return addDaysToDateString(WEEKDAY_EPOCH, week * 7 + (index - week * WEEKDAYS_PER_WEEK));
+}
+
+/**
+ * The signed number of weekdays from `from` to `to`, each weekend day taken
+ * as the Monday after it: `addWeekdays(from, weekdaysBetween(from, to))` is
+ * `to` (or its Monday).
+ */
+export function weekdaysBetween(from: string, to: string): number {
+  return weekdayIndex(to) - weekdayIndex(from);
+}
+
+/**
+ * `[start, end]` moved by `k` weekdays, keeping the number of Monday-to-Friday
+ * days it covers: what dragging a bar `k` columns does on a timeline whose
+ * weekends are hidden. The start goes to its weekday (a weekend start is drawn
+ * from the Monday after) plus `k`; the end follows so the span covers as many
+ * weekdays as before. A span without any weekday (a weekend only, or an end
+ * before its start) counts as one day.
+ */
+export function shiftSpanByWeekdays(start: string, end: string, k: number): { start: string; end: string } {
+  const covered = Math.max(1, countWorkingDays(start, end));
+  const newStart = addWeekdays(start, k);
+  return { start: newStart, end: addWeekdays(newStart, covered - 1) };
 }

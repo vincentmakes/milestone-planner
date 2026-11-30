@@ -13,6 +13,16 @@ availability badges and the Gantt tooltip): both sides share
 ``WORKING_DAY_CASES`` and ``COUNT_CASES`` in ``tests/test_working_days.py``
 -- change one, change both.
 
+**Weekday arithmetic** (2.7.0) is a second, separate rule: ``add_weekdays``,
+``weekdays_between`` and ``shift_span_by_weekdays`` always mean Monday to
+Friday, whatever ``weekend_working_days`` says. They describe the columns of a
+Gantt whose weekends are hidden (*Show Weekends* off): moving a bar there is a
+shift by whole weekdays, and the card PUT's ``weekday_move`` flag has
+``booking_segments.fit_segments_to_card`` move the card's segments the same
+way. Mirrored by ``addWeekdays`` / ``weekdaysBetween`` /
+``shiftSpanByWeekdays`` with the shared ``WEEKDAY_ADD_CASES``,
+``WEEKDAYS_BETWEEN_CASES`` and ``WEEKDAY_SHIFT_CASES``.
+
 Import-light: no models, no SQLAlchemy.
 """
 
@@ -22,6 +32,9 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Mapping, Sequence
 from datetime import date
 from types import MappingProxyType
+
+# Monday to Friday, the columns of a timeline whose weekends are hidden.
+_WEEKDAYS_PER_WEEK = 5
 
 # Working days in a calendar week, by the setting: ``booked_weeks``,
 # ``project_weeks`` and ``phase_weeks`` divide their days by it.
@@ -60,3 +73,50 @@ def count_working_days(
     high = bisect_right(off_days, b)
     inside = sum(1 for i in range(low, high) if is_working_day(off_days[i], weekends_working))
     return total - inside
+
+
+def _weekday_index(day: date) -> int:
+    """
+    The position of ``day`` in the unbroken sequence of Monday-to-Friday days
+    (a Saturday or Sunday counts as the Monday after it, where a hidden
+    weekend day is drawn).
+    """
+    # Ordinal 1 (0001-01-01) is a Monday, so ``ordinal - 1`` splits into the
+    # week number and ``date.weekday()``.
+    week, weekday = divmod(day.toordinal() - 1, 7)
+    if weekday >= _WEEKDAYS_PER_WEEK:
+        return (week + 1) * _WEEKDAYS_PER_WEEK
+    return week * _WEEKDAYS_PER_WEEK + weekday
+
+
+def add_weekdays(day: date, n: int) -> date:
+    """
+    The Monday-to-Friday day ``n`` weekdays after ``day`` (before it for a
+    negative ``n``). A weekend ``day`` is first taken as the Monday after it,
+    so ``add_weekdays(saturday, 0)`` is that Monday.
+    """
+    week, weekday = divmod(_weekday_index(day) + n, _WEEKDAYS_PER_WEEK)
+    return date.fromordinal(week * 7 + weekday + 1)
+
+
+def weekdays_between(a: date, b: date) -> int:
+    """
+    The signed number of weekdays from ``a`` to ``b``, each weekend day taken
+    as the Monday after it: ``add_weekdays(a, weekdays_between(a, b))`` is
+    ``b`` (or its Monday).
+    """
+    return _weekday_index(b) - _weekday_index(a)
+
+
+def shift_span_by_weekdays(start: date, end: date, k: int) -> tuple[date, date]:
+    """
+    ``[start, end]`` moved by ``k`` weekdays, keeping the number of Monday-to-
+    Friday days it covers: what dragging a bar ``k`` columns does on a
+    timeline whose weekends are hidden. The start goes to its weekday (a
+    weekend start is drawn from the Monday after) plus ``k``; the end follows
+    so the span covers as many weekdays as before. A span without any weekday
+    (a weekend only, or an end before its start) counts as one day.
+    """
+    covered = max(1, count_working_days(start, end))
+    new_start = add_weekdays(start, k)
+    return new_start, add_weekdays(new_start, covered - 1)

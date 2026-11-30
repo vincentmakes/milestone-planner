@@ -1234,9 +1234,12 @@ async def update_phase(
         else []
     )
     # Unlinked segments follow the card: translated on a move, clamped on a
-    # shrink (fit_segments_to_card), in this transaction.
+    # shrink, moved by weekdays when the drag says so (fit_segments_to_card),
+    # in this transaction.
     if new_dates != old_dates:
-        await approvals.fit_card_bookings(db, "phase", phase_id, old_dates, new_dates)
+        await approvals.fit_card_bookings(
+            db, "phase", phase_id, old_dates, new_dates, weekday_move=data.weekday_move
+        )
 
     await db.commit()
 
@@ -1661,9 +1664,12 @@ async def update_subphase(
         else []
     )
     # Unlinked segments follow the card: translated on a move, clamped on a
-    # shrink (fit_segments_to_card), in this transaction.
+    # shrink, moved by weekdays when the drag says so (fit_segments_to_card),
+    # in this transaction.
     if new_dates != old_dates:
-        await approvals.fit_card_bookings(db, "subphase", subphase_id, old_dates, new_dates)
+        await approvals.fit_card_bookings(
+            db, "subphase", subphase_id, old_dates, new_dates, weekday_move=data.weekday_move
+        )
 
     await db.commit()
 

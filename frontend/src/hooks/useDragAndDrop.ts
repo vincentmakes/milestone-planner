@@ -3,6 +3,13 @@
  * Handles mouse and touch events and calculates day offsets based on cell width.
  * The bars hand the start functions a mouse-like event (a touch is converted
  * with toMouseLikeEvent); the document listeners take mouse and touch alike.
+ *
+ * A move keeps what the bar shows. With the weekends drawn (and in quarter /
+ * year zoom) that is its calendar length. With the weekends hidden (week /
+ * month zoom, *Show Weekends* off) one column is one Monday-to-Friday day, so
+ * the bar -- and everything moved with it -- shifts by whole weekdays and
+ * keeps the weekdays it covers: Monday-to-Friday dragged one column becomes
+ * Tuesday-to-Monday, still five columns (`droppedSpan`, `SpanMove`).
  */
 
 import { useCallback, useRef, useEffect, useLayoutEffect } from 'react';
@@ -27,13 +34,16 @@ import {
   fitCardBookings,
   pixelOfDate,
   resolveDependencyPredecessor,
+  hidesWeekendCells,
 } from '@/components/gantt/utils';
-import type { PendingUpdate } from '@/components/gantt/utils';
+import type { PendingUpdate, SpanMove } from '@/components/gantt/utils';
 import { canBookEquipmentById, canEditProjectById, canEditAssignment } from '@/utils/permissions';
 import type { ViewMode, Subphase, Project, StaffAssignmentLevel } from '@/types';
 import { clampToCard, type DateSpan } from '@/utils/bookingSegments';
 import { findStaffAssignment } from '@/utils/localProjectTree';
 import { confirmAction } from '@/utils/confirmDialog';
+import { selectShowWeekends } from '@/utils/instanceSettings';
+import { addWeekdays, shiftSpanByWeekdays, weekdaysBetween } from '@/utils/workingDays';
 
 interface DragData {
   id: number;
@@ -54,6 +64,51 @@ interface DragData {
   level?: StaffAssignmentLevel;
   /** An unlinked phase / subphase booking stays inside its card's dates. */
   bounds?: DateSpan;
+}
+
+/** What `droppedSpan` reads of a drag. */
+type DraggedSpan = Pick<DragData, 'originalStartDate' | 'originalEndDate' | 'isMilestone' | 'bounds'>;
+
+/**
+ * The dates of a dragged bar whose start is dropped on `droppedStart`: the
+ * one rule of the live preview, the drop and the fallback without header
+ * cells, so what the user sees while dragging is what is saved.
+ *
+ * - `days`: the start goes to the dropped day and the bar keeps its calendar
+ *   length.
+ * - `weekdays` (the weekends are hidden): the bar moves by the weekdays
+ *   between its start and the dropped day and keeps the Monday-to-Friday days
+ *   it covers.
+ *
+ * A milestone is one day; an unlinked card booking is kept inside its card.
+ */
+export function droppedSpan(data: DraggedSpan, droppedStart: string, unit: SpanMove['unit']): DateSpan {
+  let span: DateSpan;
+  if (unit === 'weekdays') {
+    span = shiftSpanByWeekdays(
+      data.originalStartDate,
+      data.originalEndDate,
+      weekdaysBetween(data.originalStartDate, droppedStart)
+    );
+  } else {
+    const start = addDaysToDateString(droppedStart, 0);
+    const length = daysBetweenDateStrings(data.originalStartDate, data.originalEndDate);
+    span = { start, end: addDaysToDateString(start, length) };
+  }
+  if (data.isMilestone) span = { start: span.start, end: span.start };
+  // An unlinked card booking stays inside its card (the server refuses it otherwise)
+  return data.bounds ? clampToCard(span.start, span.end, data.bounds, { weekdays: unit === 'weekdays' }) : span;
+}
+
+/** How far `data` moved to start on `newStart`, in the unit of the drag. */
+function spanMoveOf(data: DraggedSpan, newStart: string, unit: SpanMove['unit']): SpanMove {
+  return {
+    unit,
+    amount:
+      unit === 'weekdays'
+        ? weekdaysBetween(data.originalStartDate, newStart)
+        : daysBetweenDateStrings(data.originalStartDate, newStart),
+  };
 }
 
 /** A booking on a phase / subphase, dragged within its card. */
@@ -100,6 +155,11 @@ export function useDragAndDrop() {
     useShallow((s) => ({ cellWidth: s.cellWidth, currentView: s.currentView, viewMode: s.viewMode }))
   );
   const saveState = useUndoStore((s) => s.saveState);
+  // One column is one weekday when the weekend cells are hidden: the move is
+  // then counted in weekdays. Read from the setting the cell generator reads,
+  // not from the DOM cells.
+  const showWeekends = useAppStore(selectShowWeekends);
+  const moveUnit: SpanMove['unit'] = hidesWeekendCells(viewMode, showWeekends) ? 'weekdays' : 'days';
   
   const dragDataRef = useRef<DragData | null>(null);
   const currentXRef = useRef(0);
@@ -218,7 +278,8 @@ export function useDragAndDrop() {
   const calculatePhaseLagDays = useCallback((
     phaseId: number,
     projectId: number,
-    newStartDate: string
+    newStartDate: string,
+    newEndDate: string
   ): number | null => {
     const project = projects.find(p => p.id === projectId);
     if (!project) return null;
@@ -229,13 +290,9 @@ export function useDragAndDrop() {
     const deps = phase.dependencies ?? [];
     if (deps.length === 0) return null;
     
-    // Calculate original duration
-    const origStart = parseLocalDate(phase.start_date);
-    const origEnd = parseLocalDate(phase.end_date);
-    const durationMs = origEnd.getTime() - origStart.getTime();
-    
+    // Where the bar lands (droppedSpan): the lag is measured from there
     const newStart = parseLocalDate(newStartDate);
-    const newEnd = new Date(newStart.getTime() + durationMs);
+    const newEnd = parseLocalDate(newEndDate);
     
     // Track worst lag
     let worstLagDays: number | null = null;
@@ -297,7 +354,8 @@ export function useDragAndDrop() {
   const calculateSubphaseLagDays = useCallback((
     subphaseId: number,
     projectId: number,
-    newStartDate: string
+    newStartDate: string,
+    newEndDate: string
   ): number | null => {
     const project = projects.find(p => p.id === projectId);
     if (!project) return null;
@@ -308,13 +366,9 @@ export function useDragAndDrop() {
     const deps = subphase.dependencies ?? [];
     if (deps.length === 0) return null;
     
-    // Calculate original duration
-    const origStart = parseLocalDate(subphase.start_date);
-    const origEnd = parseLocalDate(subphase.end_date);
-    const durationMs = origEnd.getTime() - origStart.getTime();
-    
+    // Where the bar lands (droppedSpan): the lag is measured from there
     const newStart = parseLocalDate(newStartDate);
-    const newEnd = new Date(newStart.getTime() + durationMs);
+    const newEnd = parseLocalDate(newEndDate);
     
     // Track worst lag
     let worstLagDays: number | null = null;
@@ -375,8 +429,7 @@ export function useDragAndDrop() {
     if (data.bounds && cells && cells.length > 0) {
       const estimatedStart = calculateDateFromPosition(newLeft, cells, cellWidth, viewMode);
       if (estimatedStart) {
-        const duration = daysBetweenDateStrings(data.originalStartDate, data.originalEndDate);
-        const kept = clampToCard(estimatedStart, addDaysToDateString(estimatedStart, duration), data.bounds);
+        const kept = droppedSpan(data, estimatedStart, moveUnit);
         if (kept.start !== estimatedStart) newLeft = pixelOfDate(kept.start, cells, cellWidth, viewMode);
       }
     }
@@ -397,10 +450,11 @@ export function useDragAndDrop() {
       const estimatedStartDate = calculateDateFromPosition(newLeft, cells, cellWidth, viewMode);
       
       if (estimatedStartDate) {
-        // Calculate lag days based on item type
+        // Calculate lag days based on item type, from where the bar would land
+        const landed = droppedSpan(data, estimatedStartDate, moveUnit);
         const lagDays = data.type === 'phase'
-          ? calculatePhaseLagDays(data.id, data.projectId, estimatedStartDate)
-          : calculateSubphaseLagDays(data.id, data.projectId, estimatedStartDate);
+          ? calculatePhaseLagDays(data.id, data.projectId, landed.start, landed.end)
+          : calculateSubphaseLagDays(data.id, data.projectId, landed.start, landed.end);
         
         if (lagDays !== null) {
           // Calculate position relative to timeline body
@@ -418,13 +472,14 @@ export function useDragAndDrop() {
         }
       }
     }
-  }, [cellWidth, viewMode, getTimelineCellsFromDOM, calculateDateFromPosition, calculatePhaseLagDays, calculateSubphaseLagDays, showDragIndicator, hideIndicator]);
+  }, [cellWidth, viewMode, moveUnit, getTimelineCellsFromDOM, calculateDateFromPosition, calculatePhaseLagDays, calculateSubphaseLagDays, showDragIndicator, hideIndicator]);
   
   // Helper to commit drag update
   const commitDragUpdate = useCallback(async (
     data: DragData, 
     newStartDate: string, 
-    newEndDate: string
+    newEndDate: string,
+    unit: SpanMove['unit']
   ) => {
     let sentForApproval = false;
     try {
@@ -437,8 +492,11 @@ export function useDragAndDrop() {
         return;
       }
       
-      // Calculate offset for children movement
-      const dayOffset = daysBetweenDateStrings(data.originalStartDate, newStartDate);
+      // How far the bar moved: its children and bookings move by the same
+      // amount (calendar days, or weekdays when the weekends are hidden)
+      const move = spanMoveOf(data, newStartDate, unit);
+      const dayOffset = move.amount;
+      const weekdayMove = move.unit === 'weekdays';
       
       // If no movement, just end drag
       if (dayOffset === 0) {
@@ -456,7 +514,9 @@ export function useDragAndDrop() {
         // the bar stays at the dropped position until the answer.
         const confirmed = await confirmAction({
           title: 'Move project',
-          message: `Move project by ${dayOffset > 0 ? '+' : ''}${dayOffset} days?\n\nThis will move all ${phaseCount} phase(s), their subphases, and all staff/equipment assignments.`,
+          message: `Move project by ${dayOffset > 0 ? '+' : ''}${dayOffset} ${
+            weekdayMove ? `${Math.abs(dayOffset) === 1 ? 'weekday' : 'weekdays'} (Monday to Friday)` : 'days'
+          }?\n\nThis will move all ${phaseCount} phase(s), their subphases, and all staff/equipment assignments.`,
           confirmLabel: 'Move',
         });
         
@@ -488,7 +548,7 @@ export function useDragAndDrop() {
         
         // Move all phases and their children by the same offset
         if (dayOffset !== 0) {
-          movePhasesWithProject(projectCopy, dayOffset, childUpdates);
+          movePhasesWithProject(projectCopy, move, childUpdates);
         }
         
       } else if (data.type === 'phase') {
@@ -498,11 +558,11 @@ export function useDragAndDrop() {
           phase.end_date = newEndDate;
           // Its bookings, locally: linked rows follow, unlinked segments move
           // along (the server fits them itself in the phase PUT)
-          fitCardBookings(phase, data.originalStartDate, data.originalEndDate);
+          fitCardBookings(phase, data.originalStartDate, data.originalEndDate, { weekdayMove });
           
           // Move all children (subphases) by the same offset
           if (phase.children?.length && dayOffset !== 0) {
-            moveChildrenByOffset(phase.children, dayOffset, childUpdates);
+            moveChildrenByOffset(phase.children, move, childUpdates);
           }
         }
       } else {
@@ -512,11 +572,11 @@ export function useDragAndDrop() {
             if (child.id === data.id) {
               child.start_date = newStartDate;
               child.end_date = newEndDate;
-              fitCardBookings(child, data.originalStartDate, data.originalEndDate);
+              fitCardBookings(child, data.originalStartDate, data.originalEndDate, { weekdayMove });
               
               // Move nested children by the same offset
               if (child.children?.length && dayOffset !== 0) {
-                moveChildrenByOffset(child.children, dayOffset, childUpdates);
+                moveChildrenByOffset(child.children, move, childUpdates);
               }
               return true;
             }
@@ -584,14 +644,18 @@ export function useDragAndDrop() {
           end_date: newEndDate,
         });
       } else if (data.type === 'phase') {
+        // weekday_move: the server moves the card's unlinked segments by
+        // weekdays too, as fitCardBookings just did locally
         await updatePhase(data.id, {
           start_date: newStartDate,
           end_date: newEndDate,
+          ...(weekdayMove ? { weekday_move: true } : {}),
         });
       } else if (data.type === 'subphase') {
         await updateSubphase(data.id, {
           start_date: newStartDate,
           end_date: newEndDate,
+          ...(weekdayMove ? { weekday_move: true } : {}),
         });
       } else if (data.type === 'staffAssignment') {
         // Staff assignment requires allocation field
@@ -673,13 +737,15 @@ export function useDragAndDrop() {
     
     if (!cells || cells.length === 0) {
       console.warn('Could not get timeline cells for date calculation');
-      // Fall back to simple day calculation
-      const daysDelta = Math.round(deltaX / cellWidth);
-      const newStartDate = addDaysToDateString(data.originalStartDate, daysDelta);
-      const newEndDate = data.isMilestone ? newStartDate : addDaysToDateString(data.originalEndDate, daysDelta);
-      const kept = data.bounds ? clampToCard(newStartDate, newEndDate, data.bounds) : { start: newStartDate, end: newEndDate };
+      // Fall back to counting the columns moved: one day each, or one
+      // weekday each when the weekends are hidden
+      const columns = Math.round(deltaX / cellWidth);
+      const droppedStart = moveUnit === 'weekdays'
+        ? addWeekdays(data.originalStartDate, columns)
+        : addDaysToDateString(data.originalStartDate, columns);
+      const kept = droppedSpan(data, droppedStart, moveUnit);
       
-      await commitDragUpdate(data, kept.start, kept.end);
+      await commitDragUpdate(data, kept.start, kept.end, moveUnit);
       return;
     }
     
@@ -693,26 +759,12 @@ export function useDragAndDrop() {
       return;
     }
     
-    // Preserve original duration when dragging (use exact day difference)
-    const origStart = parseLocalDate(data.originalStartDate);
-    const origEnd = parseLocalDate(data.originalEndDate);
-    // Normalize to midnight to avoid timezone issues
-    origStart.setHours(0, 0, 0, 0);
-    origEnd.setHours(0, 0, 0, 0);
-    const durationDays = Math.round((origEnd.getTime() - origStart.getTime()) / 86400000);
+    // The bar keeps what it shows: its calendar length, or its weekdays
+    // when the weekends are hidden (droppedSpan, as in the live preview)
+    const kept = droppedSpan(data, newStartDate, moveUnit);
     
-    const newStartDateObj = parseLocalDate(newStartDate);
-    newStartDateObj.setHours(0, 0, 0, 0);
-    const newEndDateObj = new Date(newStartDateObj);
-    newEndDateObj.setDate(newEndDateObj.getDate() + durationDays);
-    
-    const startDateStr = formatDateLocal(newStartDateObj);
-    const endDateStr = data.isMilestone ? startDateStr : formatDateLocal(newEndDateObj);
-    // An unlinked card booking stays inside its card (the server refuses it otherwise)
-    const kept = data.bounds ? clampToCard(startDateStr, endDateStr, data.bounds) : { start: startDateStr, end: endDateStr };
-    
-    await commitDragUpdate(data, kept.start, kept.end);
-  }, [cellWidth, viewMode, endDrag, detachDragListeners, getTimelineCellsFromDOM, calculateDateFromPosition, formatDateLocal, commitDragUpdate, hideIndicator]);
+    await commitDragUpdate(data, kept.start, kept.end, moveUnit);
+  }, [cellWidth, viewMode, moveUnit, endDrag, detachDragListeners, getTimelineCellsFromDOM, calculateDateFromPosition, commitDragUpdate, hideIndicator]);
 
   // Abandon the drag without saving (touchcancel, unmount): the bar goes
   // back to where it was and no API call is made.

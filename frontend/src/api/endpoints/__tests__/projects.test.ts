@@ -175,6 +175,15 @@ describe('phases and subphases', () => {
     expect(post.mock.calls[3][1]).not.toHaveProperty('order_index');
   });
 
+  it('sends weekday_move on a phase or subphase update only when the drag set it', async () => {
+    await updatePhase(7, { start_date: 's', end_date: 'e', weekday_move: true });
+    expect(put).toHaveBeenLastCalledWith('/api/phases/7', { start_date: 's', end_date: 'e', weekday_move: true });
+    await updatePhase(7, { start_date: 's', end_date: 'e' });
+    expect(put).toHaveBeenLastCalledWith('/api/phases/7', { start_date: 's', end_date: 'e' });
+    await updateSubphase(4, { start_date: 's', end_date: 'e', weekday_move: true });
+    expect(put).toHaveBeenLastCalledWith('/api/subphases/4', { start_date: 's', end_date: 'e', weekday_move: true });
+  });
+
   it('updates and deletes subphases', async () => {
     await updateSubphase(4, { name: 'X' });
     await deleteSubphase(4);

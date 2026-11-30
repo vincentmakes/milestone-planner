@@ -129,6 +129,16 @@ const PERIODS_CONFIG: Record<ViewMode, { before: number; after: number }> = {
 // =============================================================================
 
 /**
+ * Whether the timeline drops its Saturday / Sunday cells: the daily-cell
+ * views (week, month) with *Show Weekends* off. One column is then one
+ * Monday-to-Friday day, which is what a bar's width counts -- so a drag there
+ * moves by weekdays (`useDragAndDrop`).
+ */
+export function hidesWeekendCells(viewMode: ViewMode, showWeekends: boolean): boolean {
+  return !showWeekends && (viewMode === 'week' || viewMode === 'month');
+}
+
+/**
  * Generate timeline cells based on view mode.
  *
  * `showWeekends` only affects daily-cell views (week/month). When false,
@@ -217,7 +227,7 @@ export function generateTimelineCells(
   }
 
   // Drop weekend cells in daily-cell views when the user has disabled them.
-  if (!showWeekends && (viewMode === 'week' || viewMode === 'month')) {
+  if (hidesWeekendCells(viewMode, showWeekends)) {
     cells = cells.filter((c) => !c.isWeekend);
   }
 

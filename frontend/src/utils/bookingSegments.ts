@@ -13,11 +13,23 @@
  *     by the card), so it never ends before it starts nor outgrows the card;
  *   - unchanged card dates -> the segments are returned as they are.
  *
+ * **A weekday move** (2.7.0, `{ weekdayMove: true }`): the card was dragged
+ * on a Gantt whose weekends are hidden, where a move is a shift by whole
+ * Monday-to-Friday days and the card keeps its weekdays, not its calendar
+ * length (Monday to Friday moved one column is Tuesday to Monday). Every
+ * segment is then moved by the same number of weekdays
+ * (`shiftSpanByWeekdays`) and clamped into the card. The drag says so
+ * explicitly -- `weekday_move` on the card PUT -- because the dates alone
+ * cannot tell: Thursday-to-Tuesday moved to Friday-to-Wednesday is both a
+ * calendar and a weekday move, and a Friday segment goes to Saturday in one
+ * and to Monday in the other.
+ *
  * Mirror of app/services/booking_segments.py: the server applies the same
  * rule in the card PUT, the client applies it to its optimistic copy, so the
  * reload after a move shows what the user already sees.
  * tests/test_booking_segments.py and src/utils/__tests__/bookingSegmentsMirror.test.ts
- * carry the same case table -- change one, change both.
+ * carry the same case tables (FIT_CASES, WEEKDAY_FIT_CASES, OVERLAP_CASES)
+ * -- change one, change both.
  *
  * Every date goes through the utils/date.ts helpers (local calendar days,
  * never `new Date(str)`); inputs may be `YYYY-MM-DD` or the midnight ISO form
@@ -25,6 +37,7 @@
  */
 
 import { addDaysToDateString, daysBetweenDateStrings, toDateOnly } from './date';
+import { addWeekdays, countWorkingDays, isWorkingDay, shiftSpanByWeekdays, weekdaysBetween } from './workingDays';
 import type { StaffAssignment } from '@/types';
 
 /** An inclusive range of calendar days. */
@@ -54,13 +67,24 @@ function fitOne(segStart: string, segEnd: string, cardStart: string, cardEnd: st
   return { start: maxDay(addDaysToDateString(cardEnd, -(length - 1)), cardStart), end: cardEnd };
 }
 
+/** How a card's segments follow it (the server's `weekday_move`). */
+export interface FitOptions {
+  /**
+   * The card was moved by whole weekdays (a drag with the weekends hidden):
+   * each segment moves by as many weekdays as the card's start did, keeps the
+   * weekdays it covers and is then clamped into the card.
+   */
+  weekdayMove?: boolean;
+}
+
 /** The segments of a card whose dates go from `old*` to `new*`, in input order. */
 export function fitSegmentsToCard(
   oldStart: string,
   oldEnd: string,
   newStart: string,
   newEnd: string,
-  segments: readonly DateSpan[]
+  segments: readonly DateSpan[],
+  options: FitOptions = {}
 ): DateSpan[] {
   const os = toDateOnly(oldStart);
   const oe = toDateOnly(oldEnd);
@@ -68,6 +92,13 @@ export function fitSegmentsToCard(
   const ne = toDateOnly(newEnd);
   const days = segments.map((s) => ({ start: toDateOnly(s.start), end: toDateOnly(s.end) }));
   if (os === ns && oe === ne) return days;
+  if (options.weekdayMove) {
+    const moved = weekdaysBetween(os, ns);
+    return days.map((s) => {
+      const shifted = shiftSpanByWeekdays(s.start, s.end, moved);
+      return fitOne(shifted.start, shifted.end, ns, ne);
+    });
+  }
   if (ns !== os && daysBetweenDateStrings(ns, ne) === daysBetweenDateStrings(os, oe)) {
     const shift = daysBetweenDateStrings(os, ns);
     return days.map((s) => ({
@@ -78,16 +109,36 @@ export function fitSegmentsToCard(
   return days.map((s) => fitOne(s.start, s.end, ns, ne));
 }
 
+/** How a dragged segment is kept inside its card. */
+export interface ClampOptions {
+  /**
+   * The timeline hides its weekends: the segment keeps the Monday-to-Friday
+   * days it covers (not its calendar length) and stays on the card's weekdays.
+   */
+  weekdays?: boolean;
+}
+
 /**
  * Keep a segment being dragged inside its card: shifted back inside with its
  * duration kept, and shortened to the card only when it is longer than the
- * card. Used by the live drag path and its commit.
+ * card. Used by the live drag path and its commit. Client-only: the server
+ * refuses a segment outside its card instead of clamping it.
  */
-export function clampToCard(start: string, end: string, card: DateSpan): DateSpan {
+export function clampToCard(start: string, end: string, card: DateSpan, options: ClampOptions = {}): DateSpan {
   const s = toDateOnly(start);
   const e = toDateOnly(end);
   const cs = toDateOnly(card.start);
   const ce = toDateOnly(card.end);
+  if (options.weekdays) {
+    const covered = Math.max(1, countWorkingDays(s, e));
+    if (covered >= countWorkingDays(cs, ce)) return { start: cs, end: ce };
+    // The card's first and last weekday (a weekend edge is not drawn)
+    const first = addWeekdays(cs, 0);
+    const last = isWorkingDay(ce, false) ? ce : addWeekdays(ce, -1);
+    if (s < first) return { start: first, end: addWeekdays(first, covered - 1) };
+    if (e > last) return { start: addWeekdays(last, -(covered - 1)), end: last };
+    return { start: s, end: e };
+  }
   const length = daysBetweenDateStrings(s, e);
   if (length >= daysBetweenDateStrings(cs, ce)) return { start: cs, end: ce };
   if (s < cs) return { start: cs, end: addDaysToDateString(cs, length) };
@@ -134,11 +185,13 @@ export function groupCardBookings(assignments: readonly StaffAssignment[]): Map<
  * `fitSegmentsToCard` from `oldStart` / `oldEnd`. Returns the unlinked rows
  * whose dates changed (pending ones included -- the server fits them too, the
  * caller decides what to persist). Nothing changes when the dates did not.
+ * `options.weekdayMove` must be what the card PUT sends as `weekday_move`.
  */
 export function fitCardBookingRows(
   card: { start_date: string; end_date: string; staffAssignments?: StaffAssignment[] },
   oldStart: string,
-  oldEnd: string
+  oldEnd: string,
+  options: FitOptions = {}
 ): StaffAssignment[] {
   const newStart = toDateOnly(card.start_date);
   const newEnd = toDateOnly(card.end_date);
@@ -150,7 +203,8 @@ export function fitCardBookingRows(
     oldEnd,
     newStart,
     newEnd,
-    unlinked.map((a) => ({ start: a.start_date, end: a.end_date }))
+    unlinked.map((a) => ({ start: a.start_date, end: a.end_date })),
+    options
   );
   const changed: StaffAssignment[] = [];
   unlinked.forEach((a, i) => {

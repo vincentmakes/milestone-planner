@@ -1378,6 +1378,8 @@ async def fit_card_bookings(
     card_id: int,
     old: tuple[date, date],
     new: tuple[date, date],
+    *,
+    weekday_move: bool = False,
 ) -> None:
     """
     A phase / subphase whose dates go from `old` to `new`: fit its unlinked
@@ -1385,7 +1387,9 @@ async def fit_card_bookings(
     ``fit_segments_to_card`` -- translated on a move, clamped on a shrink --
     and the segment dates stored in the rows' open requests (``requested`` /
     ``previous``), so a pending request stays valid and is not overtaken by
-    the card's own move. Linked rows follow the card by definition. The
+    the card's own move. ``weekday_move`` is the card PUT's flag: the card was
+    dragged with the weekends hidden, so the segments move by weekdays too.
+    Linked rows follow the card by definition. The
     result is written as is, even when two segments of one person end up
     overlapping (a shrink pushing both against one edge): the next edit of
     either resolves it. Staged only; the caller commits.
@@ -1410,7 +1414,9 @@ async def fit_card_bookings(
     )
 
     def fit(start: date, end: date) -> tuple[date, date]:
-        return fit_segments_to_card(old[0], old[1], new[0], new[1], [(start, end)])[0]
+        return fit_segments_to_card(
+            old[0], old[1], new[0], new[1], [(start, end)], weekday_move=weekday_move
+        )[0]
 
     for row in rows:
         if row.start_date is not None and row.end_date is not None:

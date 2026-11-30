@@ -137,6 +137,10 @@ class SubphaseUpdate(DateRangeOrdered):
     dependencies: list[Any] | None = None
     completion: int | None = Field(None, ge=0, le=100)
     status: CardStatus | None = None
+    # The dates were dragged on a Gantt whose weekends are hidden: the card
+    # moved by whole weekdays, and its unlinked booking segments follow the
+    # same way (booking_segments.fit_segments_to_card). Only the drag sends it.
+    weekday_move: bool = False
 
 
 # ---------------------------------------------------------
@@ -186,6 +190,10 @@ class PhaseUpdate(DateRangeOrdered):
     dependencies: list[Any] | None = None
     completion: int | None = Field(None, ge=0, le=100)
     status: CardStatus | None = None
+    # The dates were dragged on a Gantt whose weekends are hidden: the card
+    # moved by whole weekdays, and its unlinked booking segments follow the
+    # same way (booking_segments.fit_segments_to_card). Only the drag sends it.
+    weekday_move: bool = False
 
 
 class PhaseReorderRequest(BaseModel):

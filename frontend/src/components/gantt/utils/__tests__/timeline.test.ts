@@ -10,6 +10,7 @@ import {
   calculateTodayScrollLeft,
   findTodayCell,
   generateTimelineCells,
+  hidesWeekendCells,
   generateTimelineHeaders,
   leftEdgeDate,
   openingScrollLeft,
@@ -18,6 +19,29 @@ import {
 import type { ViewMode } from '@/types';
 
 const VIEW_MODES: ViewMode[] = ['week', 'month', 'quarter', 'year'];
+
+describe('hidesWeekendCells', () => {
+  it.each<[ViewMode, boolean, boolean]>([
+    ['week', false, true],
+    ['month', false, true],
+    ['quarter', false, false],
+    ['year', false, false],
+    ['week', true, false],
+    ['month', true, false],
+  ])('%s zoom with the weekends shown: %s -> %s', (mode, showWeekends, expected) => {
+    expect(hidesWeekendCells(mode, showWeekends)).toBe(expected);
+  });
+
+  it('is what drops the Saturday and Sunday cells', () => {
+    const march = new Date(2026, 2, 10);
+    for (const mode of ['week', 'month'] as ViewMode[]) {
+      for (const showWeekends of [true, false]) {
+        const cells = generateTimelineCells(march, mode, new Set(), [], new Set(), [], showWeekends);
+        expect(cells.some((c) => c.isWeekend)).toBe(!hidesWeekendCells(mode, showWeekends));
+      }
+    }
+  });
+});
 
 describe('calculateTodayScrollLeft', () => {
   it.each(VIEW_MODES)('centres the today cell in %s view', (mode) => {
