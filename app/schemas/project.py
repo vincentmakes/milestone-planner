@@ -5,7 +5,7 @@ Pydantic schemas for Projects, Phases, and Subphases.
 from datetime import date
 from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from app.schemas.approval import AssignmentApproval
 from app.schemas.base import DateAsDateTimeJS, DateRangeOrdered, DateTimeJS
@@ -140,7 +140,8 @@ class SubphaseUpdate(DateRangeOrdered):
     # The dates were dragged on a Gantt whose weekends are hidden: the card
     # moved by whole weekdays, and its unlinked booking segments follow the
     # same way (booking_segments.fit_segments_to_card). Only the drag sends it.
-    weekday_move: bool = False
+    # Strict: "yes" or 1 is a 422, not a silent True (the API reference says so).
+    weekday_move: StrictBool = False
 
 
 # ---------------------------------------------------------
@@ -193,7 +194,8 @@ class PhaseUpdate(DateRangeOrdered):
     # The dates were dragged on a Gantt whose weekends are hidden: the card
     # moved by whole weekdays, and its unlinked booking segments follow the
     # same way (booking_segments.fit_segments_to_card). Only the drag sends it.
-    weekday_move: bool = False
+    # Strict: "yes" or 1 is a 422, not a silent True (the API reference says so).
+    weekday_move: StrictBool = False
 
 
 class PhaseReorderRequest(BaseModel):

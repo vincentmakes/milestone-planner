@@ -15,9 +15,11 @@ availability badges and the Gantt tooltip): both sides share
 
 **Weekday arithmetic** (2.7.0) is a second, separate rule: ``add_weekdays``,
 ``weekdays_between`` and ``shift_span_by_weekdays`` always mean Monday to
-Friday, whatever ``weekend_working_days`` says. They describe the columns of a
-Gantt whose weekends are hidden (*Show Weekends* off): moving a bar there is a
-shift by whole weekdays, and the card PUT's ``weekday_move`` flag has
+Friday and take no ``weekend_working_days`` parameter. They describe the
+columns of a Gantt whose weekends are hidden (*Show Weekends* off): moving a
+bar there is a shift by whole weekdays -- unless weekends are working days,
+where the drag keeps the calendar move (the calendar length is then the
+working days) and never sends the flag -- and the card PUT's ``weekday_move`` flag has
 ``booking_segments.fit_segments_to_card`` move the card's segments the same
 way. Mirrored by ``addWeekdays`` / ``weekdaysBetween`` /
 ``shiftSpanByWeekdays`` with the shared ``WEEKDAY_ADD_CASES``,

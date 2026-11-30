@@ -16,10 +16,12 @@
  * — change one, change both.
  *
  * **Weekday arithmetic** (2.7.0) is a second, separate rule: `addWeekdays`,
- * `weekdaysBetween` and `shiftSpanByWeekdays` always mean Monday to Friday,
- * whatever `weekend_working_days` says. They describe the columns of a Gantt
+ * `weekdaysBetween` and `shiftSpanByWeekdays` always mean Monday to Friday
+ * and take no `weekendsWorking` flag. They describe the columns of a Gantt
  * whose weekends are hidden (*Show Weekends* off): moving a bar there is a
- * shift by whole weekdays (`useDragAndDrop`), and the card PUT's
+ * shift by whole weekdays (`useDragAndDrop`) -- unless weekends are working
+ * days, where the drag keeps the calendar move (the calendar length is then
+ * the working days, and nothing booked on a weekend is dropped) -- and the card PUT's
  * `weekday_move` flag has the server move the card's booking segments the
  * same way. Mirror of `add_weekdays` / `weekdays_between` /
  * `shift_span_by_weekdays`, with the shared `WEEKDAY_ADD_CASES`,
@@ -29,7 +31,28 @@
  * read through `parseLocalDate` — never `new Date(str)`.
  */
 
-import { addDaysToDateString, daysBetweenDateStrings, parseLocalDate, toDateOnly } from './date';
+import { parseLocalDate, toDateOnly } from './date';
+
+const MS_PER_DAY = 86400000;
+
+/**
+ * The calendar day number of a model date (days since 1970-01-01), from its
+ * year / month / day in UTC: never from elapsed local milliseconds, which are
+ * one day short in a time zone that skipped a calendar day since 1970
+ * (`Pacific/Apia` skipped 2011-12-30), however they are rounded.
+ */
+function dayNumber(dateStr: string): number {
+  const d = parseLocalDate(dateStr);
+  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / MS_PER_DAY;
+}
+
+/** The `YYYY-MM-DD` of a calendar day number (the inverse of `dayNumber`). */
+function dateOfDayNumber(n: number): string {
+  const d = new Date(n * MS_PER_DAY);
+  const month = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${month}-${day}`;
+}
 
 /**
  * Working days in a calendar week, by the setting (the backend's
@@ -64,7 +87,8 @@ export function countWorkingDays(
 ): number {
   const first = toDateOnly(start);
   const last = toDateOnly(end);
-  const days = daysBetweenDateStrings(first, last) + 1;
+  // Calendar days (day numbers), not elapsed time: see `dayNumber`
+  const days = dayNumber(last) - dayNumber(first) + 1;
   if (!(days > 0)) return 0;
   let total: number;
   if (weekendsWorking) {
@@ -86,8 +110,8 @@ export function countWorkingDays(
   return total - inside;
 }
 
-/** A Monday: day 0 of the weekday sequence below. */
-const WEEKDAY_EPOCH = '1970-01-05';
+/** 1970-01-05, a Monday: day 0 of the weekday sequence below. */
+const WEEKDAY_EPOCH = 4;
 /** Monday to Friday, the columns of a timeline whose weekends are hidden. */
 const WEEKDAYS_PER_WEEK = 5;
 
@@ -97,7 +121,7 @@ const WEEKDAYS_PER_WEEK = 5;
  * day is drawn).
  */
 function weekdayIndex(dateStr: string): number {
-  const days = daysBetweenDateStrings(WEEKDAY_EPOCH, dateStr);
+  const days = dayNumber(dateStr) - WEEKDAY_EPOCH;
   const week = Math.floor(days / 7);
   const weekday = days - week * 7;
   if (weekday >= WEEKDAYS_PER_WEEK) return (week + 1) * WEEKDAYS_PER_WEEK;
@@ -112,7 +136,7 @@ function weekdayIndex(dateStr: string): number {
 export function addWeekdays(dateStr: string, n: number): string {
   const index = weekdayIndex(dateStr) + n;
   const week = Math.floor(index / WEEKDAYS_PER_WEEK);
-  return addDaysToDateString(WEEKDAY_EPOCH, week * 7 + (index - week * WEEKDAYS_PER_WEEK));
+  return dateOfDayNumber(WEEKDAY_EPOCH + week * 7 + (index - week * WEEKDAYS_PER_WEEK));
 }
 
 /**

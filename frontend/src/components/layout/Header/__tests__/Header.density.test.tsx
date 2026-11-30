@@ -191,14 +191,44 @@ describe('Header density', () => {
       const panels = openPanels();
       expect(within(panels).getByRole('button', { name: 'Staff & Calendar' })).toBeInTheDocument();
       expect(within(panels).getByRole('button', { name: 'Equipment' })).toBeInTheDocument();
-      // Seeing a panel is not a right to book from it
-      expect(within(panels).getByText('Click to toggle')).toBeInTheDocument();
+      // The default user role books its own time (assignments.self_create):
+      // it may drag itself from the Staff panel, so the hint promises dragging
+      expect(within(panels).getByText('Click to toggle • Drag staff/equipment to assign')).toBeInTheDocument();
     });
 
     it('tells those who may book that resources can be dragged', () => {
       useAppStore.setState({ currentUser: makeUser({ id: 1, role: 'superuser' }), projects: [] });
       renderAt('full');
       expect(within(openPanels()).getByText('Click to toggle • Drag staff/equipment to assign')).toBeInTheDocument();
+    });
+
+    it('promises dragging to an equipment booker who manages no project and cannot book themself', () => {
+      useAppStore.setState({
+        currentUser: makeUser({
+          id: 9,
+          role: 'booker',
+          permissions: ['views.equipment', 'equipment_bookings.manage'],
+        }),
+        projects: [makeProject({ id: 1, pm_id: 7 })],
+      });
+      renderAt('full');
+      expect(within(openPanels()).getByText('Click to toggle • Drag staff/equipment to assign')).toBeInTheDocument();
+    });
+
+    it('promises no dragging to someone who may drag nothing', () => {
+      // Sees the panels, manages no project, may not book equipment nor themself
+      useAppStore.setState({
+        currentUser: makeUser({ id: 9, role: 'user', permissions: without('assignments.self_create') }),
+        projects: [makeProject({ id: 1, pm_id: 7 })],
+      });
+      const { unmount } = renderAt('full');
+      expect(within(openPanels()).getByText('Click to toggle')).toBeInTheDocument();
+      unmount();
+
+      // Not bookable (no resource), even with the self-booking key
+      useAppStore.setState({ currentUser: makeUser({ id: 9, role: 'user', is_resource: false }) });
+      renderAt('full');
+      expect(within(openPanels()).getByText('Click to toggle')).toBeInTheDocument();
     });
 
     it('offers only the panel whose view the role may open', () => {

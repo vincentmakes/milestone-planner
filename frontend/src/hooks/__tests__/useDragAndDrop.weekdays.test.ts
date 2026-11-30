@@ -31,6 +31,7 @@ vi.mock('@/api/endpoints/projects', () => ({
 }));
 
 import { droppedSpan, useDragAndDrop } from '../useDragAndDrop';
+import { useUndoRedo } from '../useUndoRedo';
 import { resetAllStores, useAppStore, useUIStore, useViewStore } from '@/stores';
 import {
   updatePhase,
@@ -449,6 +450,96 @@ describe('useDragAndDrop with the weekends hidden: bookings', () => {
   });
 });
 
+describe('useDragAndDrop with the weekends hidden: parents, children and undo', () => {
+  it('flags the parent phase a dragged subphase translates, so its own segments move by weekdays', async () => {
+    // Phase Monday 2 - Friday 6 with one subphase on the same dates and a
+    // Monday-Tuesday segment of its own
+    useAppStore.setState({
+      projects: [
+        makeProject({
+          id: 1,
+          pm_id: 7,
+          start_date: '2026-03-02',
+          end_date: '2026-03-06',
+          phases: [
+            makePhase({
+              id: 10,
+              start_date: '2026-03-02',
+              end_date: '2026-03-06',
+              children: [makeSubphase({ id: 20, start_date: '2026-03-02', end_date: '2026-03-06' })],
+              staffAssignments: [
+                { id: 70, staff_id: 4, allocation: 50, start_date: '2026-03-02', end_date: '2026-03-03', linked: false },
+              ],
+            }),
+          ],
+        }),
+      ],
+    });
+    renderWeekdayCells();
+    const bar = makeBar({ subphaseId: '20' }, leftOf('2026-03-02'));
+    const { result } = renderHook(() => useDragAndDrop());
+    act(() => result.current.startSubphaseDrag(mouseDown(bar, 0), 20, 1, 10, '2026-03-02', '2026-03-06', false, bar));
+    move(columns(1));
+    up();
+
+    await waitFor(() =>
+      expect(updatePhase).toHaveBeenCalledWith(10, { start_date: '2026-03-03', end_date: '2026-03-09', weekday_move: true })
+    );
+    await settled();
+    // Tuesday-Wednesday, not clamped to Tuesday alone
+    expect(phaseOf(10).staffAssignments[0]).toMatchObject({ start_date: '2026-03-03', end_date: '2026-03-04' });
+  });
+
+  it('keeps a weekend-only subphase inside the phase it is dragged with', async () => {
+    const project = buildProject();
+    project.phases[4].children = [makeSubphase({ id: 25, start_date: '2026-03-07', end_date: '2026-03-08' })];
+    project.phases[4].end_date = '2026-03-08'; // Monday 2 - Sunday 8
+    useAppStore.setState({ projects: [project] });
+    renderWeekdayCells();
+    dragPhase(14, '2026-03-02', '2026-03-08', 1);
+
+    await waitFor(() =>
+      expect(updatePhase).toHaveBeenCalledWith(14, { start_date: '2026-03-03', end_date: '2026-03-09', weekday_move: true })
+    );
+    await settled();
+    // Monday 9, the phase's last day -- not Tuesday 10
+    expect(updateSubphase).toHaveBeenCalledWith(25, { start_date: '2026-03-09', end_date: '2026-03-09', weekday_move: true });
+  });
+
+  it('undoes and redoes a weekday drag with weekday_move on the card PUTs', async () => {
+    renderWeekdayCells();
+    dragPhase(10, '2026-03-02', '2026-03-06', 1);
+    await waitFor(() => expect(updatePhase).toHaveBeenCalledTimes(1));
+    await settled();
+    vi.mocked(updatePhase).mockClear();
+
+    const { result } = renderHook(() => useUndoRedo());
+    await act(() => result.current.undo());
+    expect(updatePhase).toHaveBeenCalledWith(10, { start_date: '2026-03-02', end_date: '2026-03-06', weekday_move: true });
+    // The phase's Thursday-Friday segment is back where it was
+    expect(phaseOf(10).staffAssignments[0]).toMatchObject({ start_date: '2026-03-05', end_date: '2026-03-06' });
+
+    vi.mocked(updatePhase).mockClear();
+    await act(() => result.current.redo());
+    expect(updatePhase).toHaveBeenCalledWith(10, { start_date: '2026-03-03', end_date: '2026-03-09', weekday_move: true });
+  });
+
+  it('undoes a calendar drag without the flag', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    useAppStore.setState({ instanceSettings: { show_weekends: 'true' } as never });
+    // Monday 2 - Friday 6 moved by three calendar days: Thursday 5 - Monday 9.
+    // The entry has no weekday marker, and the calendar length is the same.
+    dragPhase(10, '2026-03-02', '2026-03-06', 3);
+    await waitFor(() => expect(updatePhase).toHaveBeenCalledWith(10, { start_date: '2026-03-05', end_date: '2026-03-09' }));
+    await settled();
+    vi.mocked(updatePhase).mockClear();
+
+    const { result } = renderHook(() => useUndoRedo());
+    await act(() => result.current.undo());
+    expect(updatePhase).toHaveBeenCalledWith(10, { start_date: '2026-03-02', end_date: '2026-03-06' });
+  });
+});
+
 describe('useDragAndDrop: where the weekday move does not apply', () => {
   it('keeps the calendar length in quarter zoom, where the weekend cells are not hidden', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -465,6 +556,26 @@ describe('useDragAndDrop: where the weekday move does not apply', () => {
     await waitFor(() => expect(updatePhase).toHaveBeenCalledWith(10, { start_date: '2026-03-03', end_date: '2026-03-07' }));
     await settled();
     expect(updateSubphase).toHaveBeenCalledWith(20, { start_date: '2026-03-03', end_date: '2026-03-05' });
+  });
+
+  it('keeps the calendar length, and the booked weekend days, when weekends are working days', async () => {
+    // The weekend cells are hidden, but Saturday and Sunday are working days:
+    // the calendar length is the working days, so the move is the calendar one.
+    useAppStore.setState({ instanceSettings: { show_weekends: 'false', weekend_working_days: 'true' } as never });
+    const project = buildProject();
+    // Trial (Monday 2 - Monday 9) with a Friday-to-Sunday segment
+    project.phases[4].staffAssignments = [
+      { id: 80, staff_id: 4, allocation: 50, start_date: '2026-03-06', end_date: '2026-03-08', linked: false },
+    ];
+    useAppStore.setState({ projects: [project] });
+    renderWeekdayCells();
+    dragPhase(14, '2026-03-02', '2026-03-09', 1);
+
+    await waitFor(() => expect(updatePhase).toHaveBeenCalledWith(14, { start_date: '2026-03-03', end_date: '2026-03-10' }));
+    await settled();
+    expect(updatePhase).not.toHaveBeenCalledWith(14, expect.objectContaining({ weekday_move: expect.anything() }));
+    // Saturday to Monday: still three days (a weekday move would leave Monday only)
+    expect(phaseOf(14).staffAssignments[0]).toMatchObject({ start_date: '2026-03-07', end_date: '2026-03-09' });
   });
 });
 

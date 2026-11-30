@@ -10,6 +10,12 @@
  * the bar -- and everything moved with it -- shifts by whole weekdays and
  * keeps the weekdays it covers: Monday-to-Friday dragged one column becomes
  * Tuesday-to-Monday, still five columns (`droppedSpan`, `SpanMove`).
+ *
+ * Unless *Weekends are working days* is on: Saturday and Sunday are then
+ * working days, so the calendar length IS the working days a bar covers and
+ * the calendar move keeps them -- a weekday move would drop what is booked on
+ * a weekend. The weekday helpers stay Monday-to-Friday; the drag just does
+ * not use them then.
  */
 
 import { useCallback, useRef, useEffect, useLayoutEffect } from 'react';
@@ -42,7 +48,7 @@ import type { ViewMode, Subphase, Project, StaffAssignmentLevel } from '@/types'
 import { clampToCard, type DateSpan } from '@/utils/bookingSegments';
 import { findStaffAssignment } from '@/utils/localProjectTree';
 import { confirmAction } from '@/utils/confirmDialog';
-import { selectShowWeekends } from '@/utils/instanceSettings';
+import { selectShowWeekends, selectWeekendsWorking } from '@/utils/instanceSettings';
 import { addWeekdays, shiftSpanByWeekdays, weekdaysBetween } from '@/utils/workingDays';
 
 interface DragData {
@@ -157,9 +163,13 @@ export function useDragAndDrop() {
   const saveState = useUndoStore((s) => s.saveState);
   // One column is one weekday when the weekend cells are hidden: the move is
   // then counted in weekdays. Read from the setting the cell generator reads,
-  // not from the DOM cells.
+  // not from the DOM cells. Not when weekends are working days: the calendar
+  // length is then the working days, and a calendar move keeps every booked
+  // weekend day (a weekday move would drop them).
   const showWeekends = useAppStore(selectShowWeekends);
-  const moveUnit: SpanMove['unit'] = hidesWeekendCells(viewMode, showWeekends) ? 'weekdays' : 'days';
+  const weekendsWorking = useAppStore(selectWeekendsWorking);
+  const moveUnit: SpanMove['unit'] =
+    hidesWeekendCells(viewMode, showWeekends) && !weekendsWorking ? 'weekdays' : 'days';
   
   const dragDataRef = useRef<DragData | null>(null);
   const currentXRef = useRef(0);
@@ -532,8 +542,10 @@ export function useDragAndDrop() {
         }
       }
       
-      // Save undo state
-      saveState(projects, 'drag');
+      // Save undo state (a weekday move is marked: undo / redo then move the
+      // cards' booking segments back by weekdays, as this drag does)
+      if (weekdayMove) saveState(projects, 'drag', { weekdayMove: true });
+      else saveState(projects, 'drag');
       
       // Clone the project for mutations
       const projectCopy = cloneProject(projects[projectIndex]);
@@ -547,8 +559,12 @@ export function useDragAndDrop() {
         projectCopy.end_date = newEndDate;
         
         // Move all phases and their children by the same offset
+        // (a phase inside the project stays inside it on a weekday move)
         if (dayOffset !== 0) {
-          movePhasesWithProject(projectCopy, move, childUpdates);
+          movePhasesWithProject(projectCopy, move, childUpdates, {
+            old: { start: data.originalStartDate, end: data.originalEndDate },
+            new: { start: newStartDate, end: newEndDate },
+          });
         }
         
       } else if (data.type === 'phase') {
@@ -560,9 +576,13 @@ export function useDragAndDrop() {
           // along (the server fits them itself in the phase PUT)
           fitCardBookings(phase, data.originalStartDate, data.originalEndDate, { weekdayMove });
           
-          // Move all children (subphases) by the same offset
+          // Move all children (subphases) by the same offset, kept inside
+          // the phase on a weekday move
           if (phase.children?.length && dayOffset !== 0) {
-            moveChildrenByOffset(phase.children, move, childUpdates);
+            moveChildrenByOffset(phase.children, move, childUpdates, {
+              old: { start: data.originalStartDate, end: data.originalEndDate },
+              new: { start: newStartDate, end: newEndDate },
+            });
           }
         }
       } else {
@@ -574,9 +594,13 @@ export function useDragAndDrop() {
               child.end_date = newEndDate;
               fitCardBookings(child, data.originalStartDate, data.originalEndDate, { weekdayMove });
               
-              // Move nested children by the same offset
+              // Move nested children by the same offset, kept inside the
+              // subphase on a weekday move
               if (child.children?.length && dayOffset !== 0) {
-                moveChildrenByOffset(child.children, move, childUpdates);
+                moveChildrenByOffset(child.children, move, childUpdates, {
+                  old: { start: data.originalStartDate, end: data.originalEndDate },
+                  new: { start: newStartDate, end: newEndDate },
+                });
               }
               return true;
             }
@@ -604,11 +628,14 @@ export function useDragAndDrop() {
           newEndDate
         );
       } else if (data.type === 'subphase') {
+        // The move too: a parent translated with the subphase by weekdays
+        // moves its own bookings by weekdays (weekday_move on its PUT)
         pendingUpdates = processSubphaseMove(
           projectCopy, 
           data.id, 
           data.originalEndDate, 
-          newEndDate
+          newEndDate,
+          move
         );
       } else if (data.type === 'staffAssignment') {
         // Update the booking in the project copy, at its own level (ids are

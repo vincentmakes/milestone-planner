@@ -442,13 +442,17 @@ async def test_the_same_card_put_without_the_flag_keeps_the_segments(
 
 
 @pytest.mark.parametrize("level", LEVELS)
-async def test_a_weekday_move_that_is_no_boolean_is_rejected(authed_client, mock_db_session, level):
+@pytest.mark.parametrize("value", ["sideways", "yes", "true", 1, 0])
+async def test_a_weekday_move_that_is_no_boolean_is_rejected(
+    authed_client, mock_db_session, level, value
+):
+    # Strict: no lax coercion of "yes" / "true" / 1 into a boolean
     client, set_user = authed_client
     set_user(FakeUser(1, "superuser"))
 
     response = await client.put(
         _path(level, 10),
-        json={"start_date": "2026-03-03", "end_date": "2026-03-16", "weekday_move": "sideways"},
+        json={"start_date": "2026-03-03", "end_date": "2026-03-16", "weekday_move": value},
     )
 
     assert response.status_code == 422

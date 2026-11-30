@@ -11,7 +11,7 @@
 import { useCallback } from 'react';
 import { useUIStore } from '@/stores/uiStore';
 import { useAppStore } from '@/stores/appStore';
-import { canBookSelf, canManageAnyProject } from '@/utils/permissions';
+import { canBookEquipmentOnAny, canBookSelf, canManageAnyProject } from '@/utils/permissions';
 import { format } from 'date-fns';
 import { addDaysToDateString } from '@/utils/date';
 
@@ -43,12 +43,16 @@ export function useResourceDragDrop() {
     resourceId: number,
     resourceName: string
   ) => {
-    // Anyone who manages a project may drag resources onto it; everyone whose
-    // role books their own time (allow or approval mode) may drag themselves
-    // (the drop target decides whether the project accepts).
+    // Staff: anyone who manages a project may drag people onto it, and
+    // everyone whose role books their own time (allow or approval mode) may
+    // drag themselves. Equipment: anyone who may book equipment on at least
+    // one project (equipment_bookings.manage, or managing one) -- the
+    // Equipment panel shows them draggable rows. The drop target decides
+    // whether each project accepts (ResourceDropOverlay.canDropOn).
     const allowed =
-      canManageAnyProject(currentUser, projects) ||
-      (type === 'staff' && canBookSelf(currentUser, resourceId));
+      type === 'equipment'
+        ? canBookEquipmentOnAny(currentUser, projects)
+        : canManageAnyProject(currentUser, projects) || canBookSelf(currentUser, resourceId);
     if (!allowed) {
       e.preventDefault();
       return;

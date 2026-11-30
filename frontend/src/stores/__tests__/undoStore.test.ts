@@ -40,6 +40,17 @@ describe('undoStore', () => {
     expect(undo().undoStack[0].description).toBe('edit 10');
   });
 
+  it('keeps a weekday drag marker on the entry through undo and redo', () => {
+    undo().saveState([], 'drag', { weekdayMove: true });
+    expect(undo().popUndo([])?.weekdayMove).toBe(true);
+    expect(undo().popRedo([])?.weekdayMove).toBe(true);
+    expect(undo().popUndo([])?.weekdayMove).toBe(true);
+
+    undo().saveState([], 'drag');
+    expect(undo().popUndo([])).not.toHaveProperty('weekdayMove');
+    expect(undo().popRedo([])).not.toHaveProperty('weekdayMove');
+  });
+
   it('clear() empties both stacks', () => {
     undo().saveState([], 'a');
     undo().popUndo([]);

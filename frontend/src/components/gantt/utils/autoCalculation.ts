@@ -18,7 +18,7 @@ import type { Project, Phase, Subphase, Dependency, DependencyType, StaffAssignm
 import { updatePhase, updateSubphase, updateProject, updateStaffAssignment, updateEquipmentAssignment } from '@/api/endpoints/projects';
 import { addDaysToDateString, parseLocalDate, formatLocalDate, toDateOnly } from '@/utils/date';
 import { isPendingAssignment } from '@/utils/kanbanCards';
-import { fitCardBookingRows, type FitOptions } from '@/utils/bookingSegments';
+import { clampToCard, fitCardBookingRows, type DateSpan, type FitOptions } from '@/utils/bookingSegments';
 import { shiftSpanByWeekdays } from '@/utils/workingDays';
 
 // Accumulated updates to batch save to server
@@ -87,6 +87,42 @@ function asSpanMove(move: number | SpanMove): SpanMove {
 export function moveSpan(start: string, end: string, move: SpanMove): { start: string; end: string } {
   if (move.unit === 'weekdays') return shiftSpanByWeekdays(start, end, move.amount);
   return { start: addDaysToDateString(start, move.amount), end: addDaysToDateString(end, move.amount) };
+}
+
+/**
+ * A parent's dates before and after the move its children follow: with a
+ * weekday move, a child that lay inside the parent stays inside it.
+ */
+export interface ParentSpans {
+  old: DateSpan;
+  new: DateSpan;
+}
+
+/** Whether `[start, end]` lies inside `span` (calendar days). */
+function liesWithin(start: string, end: string, span: DateSpan): boolean {
+  return toDateOnly(start) >= toDateOnly(span.start) && toDateOnly(end) <= toDateOnly(span.end);
+}
+
+/**
+ * Where a child moved with its parent lands. A weekday move keeps a child that
+ * lay inside its parent inside the parent's moved span: a weekend-only child
+ * counts as the Monday after it and could otherwise land past the parent's
+ * end (Saturday-Sunday under Monday-to-Sunday, one column later, would be the
+ * Tuesday after the parent's Monday end). A calendar move is a plain
+ * translation and needs no clamp; a child already outside its parent is
+ * left as it is. A milestone stays on one day.
+ */
+function movedChildSpan(
+  start: string,
+  end: string,
+  move: SpanMove,
+  isMilestone: boolean,
+  parent?: ParentSpans
+): DateSpan {
+  const moved = moveSpan(start, end, move);
+  if (move.unit !== 'weekdays' || !parent || !liesWithin(start, end, parent.old)) return moved;
+  const kept = clampToCard(moved.start, moved.end, parent.new, { weekdays: true });
+  return isMilestone ? { start: kept.start, end: kept.start } : kept;
 }
 
 /** What a card update and its booking fit carry on a weekday move. */
@@ -188,18 +224,20 @@ function moveEquipmentAssignmentsByOffset(
 /**
  * Move all children (subphases) with their dragged parent: by a number of
  * calendar days, or by a `SpanMove` (weekdays when the weekends are hidden).
- * Also moves staff and equipment assignments.
+ * Also moves staff and equipment assignments. `parent` (the parent's dates
+ * before and after the move) keeps a child inside it on a weekday move.
  */
 export function moveChildrenByOffset(
   children: Subphase[],
   offset: number | SpanMove,
-  pendingUpdates: PendingUpdate[]
+  pendingUpdates: PendingUpdate[],
+  parent?: ParentSpans
 ): void {
   const move = asSpanMove(offset);
   for (const child of children) {
     const previousStart = child.start_date;
     const previousEnd = child.end_date;
-    const moved = moveSpan(previousStart, previousEnd, move);
+    const moved = movedChildSpan(previousStart, previousEnd, move, !!child.is_milestone, parent);
 
     child.start_date = moved.start;
     child.end_date = moved.end;
@@ -221,9 +259,12 @@ export function moveChildrenByOffset(
       moveEquipmentAssignmentsByOffset(child.equipmentAssignments, move, pendingUpdates);
     }
 
-    // Recursively move nested children
+    // Recursively move nested children (kept inside this child)
     if (child.children?.length) {
-      moveChildrenByOffset(child.children, move, pendingUpdates);
+      moveChildrenByOffset(child.children, move, pendingUpdates, {
+        old: { start: previousStart, end: previousEnd },
+        new: { start: child.start_date, end: child.end_date },
+      });
     }
   }
 }
@@ -231,18 +272,21 @@ export function moveChildrenByOffset(
 /**
  * Move all phases and their children with the dragged project: by a number
  * of calendar days, or by a `SpanMove` (weekdays when the weekends are
- * hidden). Also moves all staff and equipment assignments.
+ * hidden). Also moves all staff and equipment assignments. `projectSpans`
+ * (the project's dates before and after the move) keeps a phase inside it on
+ * a weekday move.
  */
 export function movePhasesWithProject(
   project: Project,
   offset: number | SpanMove,
-  pendingUpdates: PendingUpdate[]
+  pendingUpdates: PendingUpdate[],
+  projectSpans?: ParentSpans
 ): void {
   const move = asSpanMove(offset);
   for (const phase of project.phases ?? []) {
     const previousStart = phase.start_date;
     const previousEnd = phase.end_date;
-    const moved = moveSpan(previousStart, previousEnd, move);
+    const moved = movedChildSpan(previousStart, previousEnd, move, !!phase.is_milestone, projectSpans);
 
     phase.start_date = moved.start;
     phase.end_date = moved.end;
@@ -264,9 +308,12 @@ export function movePhasesWithProject(
       moveEquipmentAssignmentsByOffset(phase.equipmentAssignments, move, pendingUpdates);
     }
 
-    // Move all subphases of this phase
+    // Move all subphases of this phase (kept inside it)
     if (phase.children?.length) {
-      moveChildrenByOffset(phase.children, move, pendingUpdates);
+      moveChildrenByOffset(phase.children, move, pendingUpdates, {
+        old: { start: previousStart, end: previousEnd },
+        new: { start: phase.start_date, end: phase.end_date },
+      });
     }
   }
 
@@ -532,15 +579,38 @@ export function cascadeDependentSubphases(
 }
 
 /**
+ * Whether a parent that followed its child went from `previous*` to its
+ * current dates by exactly `move` in weekdays: it was translated with the
+ * dragged child (its only child, or all its children moved), not resized. Its
+ * own unlinked bookings must then move by weekdays too, and its PUT says so.
+ */
+function translatedByWeekdays(
+  parent: Phase | Subphase,
+  previousStart: string,
+  previousEnd: string,
+  move?: SpanMove
+): boolean {
+  if (move?.unit !== 'weekdays' || move.amount === 0) return false;
+  const moved = moveSpan(previousStart, previousEnd, move);
+  return moved.start === toDateOnly(parent.start_date) && moved.end === toDateOnly(parent.end_date);
+}
+
+/**
  * Cascade parent dates upward when a child changes
  * - Expands parent if child extends beyond bounds
  * - Contracts parent to match children bounds (parent = union of all children)
  * This walks up the tree from the changed item to the phase level
+ *
+ * `move` is how the changed subphase was dragged: a parent translated by the
+ * same weekday move is flagged like the child (`weekday_move`), so its own
+ * unlinked bookings move by weekdays instead of being clamped. A parent that
+ * was really resized keeps the plain fit (translate or clamp).
  */
 export function cascadeParentDatesUp(
   project: Project,
   changedSubphaseId: number,
-  pendingUpdates: PendingUpdate[]
+  pendingUpdates: PendingUpdate[],
+  move?: SpanMove
 ): void {
   let currentId = changedSubphaseId;
   let parentInfo = findParentOfSubphase(project, currentId);
@@ -584,14 +654,18 @@ export function cascadeParentDatesUp(
     }
     
     if (needsUpdate) {
+      const weekdayMove = translatedByWeekdays(parent, previousStart, previousEnd, move);
       pendingUpdates.push({
         type: parentInfo.type,
         id: parent.id,
         start_date: parent.start_date,
         end_date: parent.end_date,
+        ...(weekdayMove ? { weekday_move: true } : {}),
       });
-      // The parent's own bookings follow its new dates locally (a contraction clamps them).
-      fitCardBookings(parent, previousStart, previousEnd);
+      // The parent's own bookings follow its new dates locally (a contraction
+      // clamps them; a weekday translation moves them by weekdays, as the
+      // server does with the flag).
+      fitCardBookings(parent, previousStart, previousEnd, { weekdayMove });
     }
     
     // Move up to the next parent
@@ -879,13 +953,15 @@ export function processSubphaseMove(
   project: Project,
   subphaseId: number,
   _oldEndDate: string,
-  _newEndDate: string
+  _newEndDate: string,
+  move?: SpanMove
 ): PendingUpdate[] {
   const pendingUpdates: PendingUpdate[] = [];
   
   // Cascade parent dates upward (subphase → parent subphase → phase → project)
-  // This expands parents when children extend beyond their bounds
-  cascadeParentDatesUp(project, subphaseId, pendingUpdates);
+  // This expands parents when children extend beyond their bounds; `move`
+  // (the drag's) lets a parent translated by weekdays move its bookings so.
+  cascadeParentDatesUp(project, subphaseId, pendingUpdates, move);
   
   return pendingUpdates;
 }

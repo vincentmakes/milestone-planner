@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - The Staff & Calendar and Equipment panels below the Gantt chart are open to everyone who may open the view of the same name (users and superusers by default), no longer only to people who manage a project; an administrator's default panel in Settings → Features & defaults now opens for them too. Booking from a panel still needs the booking rights.
 
 ### Fixed
-- With weekends hidden, moving a project, phase, subphase or booking on the Gantt chart no longer changes its length: it moves by whole weekdays and keeps the number of weekdays it covers (Monday to Friday moved one column becomes Tuesday to Monday), and everything that moves with it — subphases, staff and equipment bookings — moves the same way.
+- With weekends hidden, moving a project, phase, subphase or booking on the Gantt chart no longer changes its length: it moves by whole weekdays and keeps the number of weekdays it covers (Monday to Friday moved one column becomes Tuesday to Monday), and everything that moves with it — subphases, staff and equipment bookings — moves the same way; undo and redo bring it all back. Where weekends count as working days, a move keeps its calendar length as before, so nothing booked on a weekend is lost.
 
 ## [2.6.0] - 2026-11-11
 

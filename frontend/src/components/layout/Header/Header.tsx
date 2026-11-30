@@ -20,7 +20,7 @@ import { NotificationBell } from '@/components/common/NotificationBell';
 import { useHeaderDensity, type HeaderDensity } from '@/hooks/useHeaderDensity';
 import { getTheme, isDarkTheme, type Theme } from '@/utils/storage';
 import { getSetting } from '@/api/endpoints/settings';
-import { canBookEquipmentOnAny, canManageAnyProject } from '@/utils/permissions';
+import { canBookEquipmentOnAny, canBookSelf, canManageAnyProject } from '@/utils/permissions';
 import { useOverviewPanels } from '@/hooks/useOverviewPanels';
 import { useHasPermission } from '@/hooks/useCan';
 import styles from './Header.module.css';
@@ -114,9 +114,14 @@ export function Header() {
   const { canStaff, canEquipment, showStaffPanel, showEquipmentPanel } = useOverviewPanels();
   const canShowPanels = canStaff || canEquipment;
   // Dragging a resource onto a project is a booking right, not a view right:
-  // the hint only promises it to those who have one.
+  // the hint only promises it to those who may drag something at all -- the
+  // rules of useResourceDragDrop: people onto a project they manage,
+  // themselves when their role books its own time, equipment when they may
+  // book it on at least one project.
   const canAssignResources =
-    canManageAnyProject(currentUser, projects) || canBookEquipmentOnAny(currentUser, projects);
+    canManageAnyProject(currentUser, projects) ||
+    canBookEquipmentOnAny(currentUser, projects) ||
+    canBookSelf(currentUser, currentUser?.id);
   const isGanttView = currentView === 'gantt';
   // What-If is a Gantt-only sandbox: the toggle is offered only there. An active
   // sandbox stays reachable anywhere (defensive — switching views is blocked

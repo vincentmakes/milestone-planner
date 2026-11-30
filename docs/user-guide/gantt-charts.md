@@ -208,13 +208,16 @@ The timeline supports direct manipulation (on projects you can edit; your own as
 
 ### Moving with the weekends hidden
 
-When **Show Weekends** is off (Settings → General) the week and month views have no Saturday and Sunday columns, so a bar's width is the number of weekdays it covers. Dragging a bar there moves it by whole weekdays and keeps that number: a phase from Monday to Friday moved one column to the right runs from Tuesday to the following Monday — still five columns — instead of ending on a hidden Saturday.
+When **Show Weekends** is off (Settings → General) and **Weekends are working days** is off too, the week and month views have no Saturday and Sunday columns, so a bar's width is the number of weekdays it covers. Dragging a bar there moves it by whole weekdays and keeps that number: a phase from Monday to Friday moved one column to the right runs from Tuesday to the following Monday — still five columns — instead of ending on a hidden Saturday.
 
 Everything that moves with the bar moves the same way: the phases and subphases of a moved project, the subphases of a moved phase, and their staff and equipment bookings each shift by the same number of weekdays and keep the weekdays they cover. The confirmation for a project says so (*Move project by +3 weekdays (Monday to Friday)?*).
 
 - A bar that starts or ends on a hidden weekend day is moved from where it is drawn: one starting on Saturday starts on the Monday after, plus the columns you moved it.
-- Weekdays are Monday to Friday, whatever **Weekends are working days** says, and bank holidays are not skipped — the rule follows the columns you see.
+- Weekdays are Monday to Friday, and bank holidays are not skipped — the rule follows the columns you see.
+- A child that lay inside its phase or project stays inside it: a subphase or milestone on a weekend is kept on the moved parent's last day rather than landing past it.
+- With **Weekends are working days** on, a move keeps the calendar length even with the weekends hidden: Saturday and Sunday are then working days, so the calendar length *is* the number of working days, and nothing booked on a weekend is lost. The bar's width can then change by a column or two.
 - With the weekends shown, and in the quarter and year views, a move keeps the calendar length as before.
+- **Undo** and **redo** of such a move bring the bookings back by weekdays too.
 
 ### Touch screens
 
