@@ -87,11 +87,11 @@ Audit rows: `admin.site.created` / `updated` / `deleted`, target `("site", id, n
 | POST / DELETE | `/projects`, `/projects/{id}` | superuser (`projects.create` / `projects.delete`) | Create (at a visible site; site-less needs `sites.view_all`) / delete project (not in the PM bundle — a PM may **not** delete) |
 | PUT | `/projects/{id}` | user (PM) | Update project (`projects.edit_any`; a change of `archived` needs `projects.archive`, and a request flipping only `archived` needs nothing else) — through the PM bundle the PM may change every field, incl. `pm_id` (hand-over; an explicit `null` clears it), `archived`, `tag_ids` and `team_ids` |
 | POST | `/projects/{id}/phases` | user (PM) | Add phase |
-| PUT / DELETE | `/phases/{id}` | user (PM) | Update / delete phase. PUT: explicit `"completion": null` → 0 % via `apply_completion` (omitted = unchanged); a date change fits the phase's unlinked bookings and the dates in their open requests (`approvals.fit_card_bookings`, translate or clamp, same transaction; response unchanged). DELETE also removes its subphases, their assignments, comments and custom-column values |
+| PUT / DELETE | `/phases/{id}` | user (PM) | Update / delete phase. PUT: explicit `"completion": null` → 0 % via `apply_completion` (omitted = unchanged); a date change fits the phase's unlinked bookings and the dates in their open requests (`approvals.fit_card_bookings`, translate or clamp, same transaction; response unchanged); the optional body flag `weekday_move` (boolean, default `false`, sent only by the Gantt drag with the weekends hidden) has the fit move them by weekdays instead. DELETE also removes its subphases, their assignments, comments and custom-column values |
 | PUT | `/projects/{id}/phases/reorder` | user (PM) | Reorder phases |
 | POST | `/phases/{id}/subphases` | user (PM) | Add subphase to a phase (`project_id` taken from the phase, body value ignored) |
 | POST | `/subphases/{id}/children` | user (PM) | Add nested subphase (`project_id` taken from the parent) |
-| PUT / DELETE | `/subphases/{id}` | user (PM) | Update / delete subphase (404 if missing; PUT `completion: null` → 0 % and the booking fit like phases) |
+| PUT / DELETE | `/subphases/{id}` | user (PM) | Update / delete subphase (404 if missing; PUT `completion: null` → 0 %, the booking fit and `weekday_move` like phases) |
 | PUT | `/subphases/{parent}/reorder` | user (PM) | Reorder subphases (parent resolved first; 404 if missing) |
 
 These handlers call rich `broadcast_change()` — their paths are in `BroadcastMiddleware.SKIP_PATTERNS`.
@@ -293,7 +293,7 @@ Every route requires `system.audit_log` (admins by default; never under `/settin
 
 | Key | Canonical value | Default | Consumer |
 |-----|-----------------|---------|----------|
-| `gantt_default_panel` | `none` / `staff` / `equipment` | `none` | `GanttContainer` opens that overview panel once per mount (for users who may see the overview); `none` keeps the per-browser choice |
+| `gantt_default_panel` | `none` / `staff` / `equipment` | `none` | `GanttContainer` opens that overview panel once per mount (for users who may see that panel: `views.staff` / `views.equipment`, `useOverviewPanels`); `none` keeps the per-browser choice |
 | `staff_panel_default_skills` | compact JSON array of unique positive ints, ≤ 500 (`[1,2]`) | `[]` | The Staff panel below the Gantt (`StaffView` `embedded`): initial skill filter (∩ existing skills), per mount; the standalone Staff view opens unfiltered |
 | `equipment_panel_default_types` | compact JSON array of unique trimmed strings, 1–100 chars | `[]` | The Equipment panel below the Gantt (`EquipmentView` `embedded`): initial type filter (∩ the site's types), per mount and site; the standalone Equipment view opens unfiltered |
 | `kanban_enabled` | `true` / `false` | `true` | Feature switch: `false` disables `views.kanban` for everyone (see [Tenant role model](auth-and-tenancy.md#tenant-role-model)) |

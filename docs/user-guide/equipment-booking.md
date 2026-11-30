@@ -5,7 +5,7 @@ The **Equipment View** provides a timeline for tracking equipment availability a
 ![Equipment view showing inventory and the booking timeline](../assets/screenshots/equipment-view.png){ loading=lazy }
 
 !!! tip
-    Admins, superusers and project managers can dock the Equipment view directly below the Gantt chart via the **Panels** button — see [Resource Panels](gantt-charts.md#resource-panels).
+    Everyone who may open the Equipment view can dock it directly below the Gantt chart via the **Panels** button — see [Resource Panels](gantt-charts.md#resource-panels).
 
 ## Equipment on Several Sites
 
