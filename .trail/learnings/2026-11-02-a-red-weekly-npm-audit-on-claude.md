@@ -18,7 +18,7 @@ touches:
 - Use a plain-name override, not a version-qualified selector: `"minimatch@3": ...` left typescript-estree's nested 9.x copy in place, while `"minimatch": "^11.0.4"` collapses the lockfile to one copy.
 - Before forcing a new major on a transitive dep, unpack the new and old versions plus each consumer at its locked version (`npm pack` into the scratchpad), diff the exported names and grep the consumers for what they use. minimatch 11 dropped `makeRe` and `AST`; the toolchain uses only the `Minimatch` class, `minimatch()` and `flipNegate`.
 
-In the code: `frontend/package.json` overrides `"minimatch": "^11.0.4"`; the gate is `npm audit --audit-level=moderate` in `.github/workflows/frontend.yml` (job Audit, cron Mondays 06:17 UTC).
+In the code: `frontend/package.json` overrides `"minimatch": "^11.0.8"`; the gate is `npm audit --audit-level=moderate` in `.github/workflows/frontend.yml` (job Audit, cron Mondays 06:17 UTC).
 
 ## Tried and ruled out
 - `--omit=dev` or lowering `--audit-level`: the repo rule is that a red Audit job is fixed at the pin.
