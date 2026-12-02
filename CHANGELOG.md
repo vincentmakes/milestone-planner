@@ -5,6 +5,11 @@ All notable changes to Milestone Planner are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.1] - 2026-12-02
+
+### Security
+- Updated three build-time dependencies flagged by newly published advisories: `minimatch` (slow or memory-hungry glob patterns), `ws` (memory exhaustion via automatic pong replies) and `cross-spawn` (command injection when starting batch files on Windows). All three are used only to lint and test the application, never at runtime, so the shipped application was not affected.
+
 ## [2.7.0] - 2026-11-30
 
 ### Changed
