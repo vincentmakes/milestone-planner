@@ -29,7 +29,6 @@ email-validator==2.3.0
 # Utilities
 python-dotenv==1.2.2
 python-dateutil==2.8.2
-orjson==3.11.6
 psutil==5.9.8  # For system stats
 
 # MPXJ for MS Project file parsing
