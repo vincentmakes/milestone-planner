@@ -5,6 +5,11 @@ All notable changes to Milestone Planner are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.2] - 2026-12-15
+
+### Security
+- Removed the `orjson` JSON library after three newly published advisories with no fixed release (key substitution and a memory-safety bug when reading JSON, a buffer overflow when writing it). The application never called it — it was installed but unused — so no data or behaviour changes.
+
 ## [2.7.1] - 2026-12-02
 
 ### Security
