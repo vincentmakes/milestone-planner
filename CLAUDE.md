@@ -181,7 +181,7 @@ When working on this codebase, follow these conventions:
 
 ### Repository tooling (Trail)
 
-The repo ships [Trail](https://github.com/trailhq/Trail-Code) for Claude Code sessions. `.claude/settings.json` wires its hooks (SessionStart, UserPromptSubmit, PostToolUse, Stop, SessionEnd → `.trail/hook.cjs`), and `.claude/hooks/session-start.sh` installs `@trailhq/trail-code` and runs `trail build` in cloud sessions (`CLAUDE_CODE_REMOTE=true`, telemetry off). The workflow is in `.claude/skills/trail/SKILL.md`:
+The repo ships [Trail](https://github.com/trailhq/Trail-Code) for Claude Code sessions. `.claude/settings.json` wires its SessionStart hook (→ `.trail/hook.cjs`), and `.claude/hooks/session-start.sh` installs `@trailhq/trail-code` and runs `trail build` in cloud sessions (`CLAUDE_CODE_REMOTE=true`, telemetry off). Since Trail 0.31 the other hooks (UserPromptSubmit, PreToolUse, PostToolUse, Stop, SessionEnd) and the `trail` skill are installed per user under `~/.claude/` by Trail itself and are no longer committed here; without Trail installed, the SessionStart hook lists the learnings instead. The workflow:
 
 - Read `.trail/learnings/` (or run `trail ask "<task>" --source`) before exploring — past sessions' decisions and dead ends live there.
 - When a task took real digging, or the user corrected how something is done here, save a learning with `trail note` and commit it with the change.
