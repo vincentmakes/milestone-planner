@@ -5,6 +5,11 @@ All notable changes to Milestone Planner are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.3] - 2026-12-21
+
+### Security
+- Updated two build-time dependencies flagged by newly published advisories: `vite` (its development server, when reachable from the network, let a remote caller run code on the developer's machine) and `semver` (slow parsing of crafted version ranges). Neither is part of the shipped application, which is served as pre-built static files — but anyone running the frontend development server (`npm run dev`, `docker-compose.dev.yml`), which listens on all network interfaces, should update with `npm install`.
+
 ## [2.7.2] - 2026-12-15
 
 ### Security
