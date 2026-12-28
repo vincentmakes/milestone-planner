@@ -46,7 +46,12 @@ export function TeamChecklist({ teams, selected, onChange, label, disabled = fal
               aria-hidden="true"
             />
             <span>{team.name}</span>
-            {!team.active && checked && <span className={styles.inactive}> (inactive)</span>}
+            {!team.active && checked && (
+              <>
+                {' '}
+                <span className={styles.inactive}>(inactive)</span>
+              </>
+            )}
           </label>
         );
       })}

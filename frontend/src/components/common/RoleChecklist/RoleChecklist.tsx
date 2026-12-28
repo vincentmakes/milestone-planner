@@ -45,7 +45,12 @@ export function RoleChecklist({ roles, selected, onChange, label, disabled = fal
               }}
             />
             <span>{role.name}</span>
-            {always && <span className={styles.always}> (always)</span>}
+            {always && (
+              <>
+                {' '}
+                <span className={styles.always}>(always)</span>
+              </>
+            )}
           </label>
         );
       })}

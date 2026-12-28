@@ -453,7 +453,12 @@ function OptionChecklist<T extends string | number>({
               onChange={(e) => toggle(item.value, e.target.checked)}
             />
             <span>{item.label}</span>
-            {item.stale && <span className={styles.stale}> (no longer exists)</span>}
+            {item.stale && (
+              <>
+                {' '}
+                <span className={styles.stale}>(no longer exists)</span>
+              </>
+            )}
           </label>
         ))}
       </div>

@@ -88,9 +88,9 @@ describe('DashboardGrid', () => {
     expect(rendered).toHaveLength(3);
     expect(rendered.map((el) => el.dataset.widgetId)).toEqual(['1', '2', '3']);
     // 12 columns over 1200 px with 12 px margins and padding: 87 px per column
-    expect(translate(rendered[0])).toBe('translate(12px,12px)');
-    expect(translate(rendered[1])).toBe('translate(309px,12px)');
-    expect(translate(rendered[2])).toBe('translate(12px,196px)');
+    expect(translate(rendered[0])).toBe('translate(12px, 12px)');
+    expect(translate(rendered[1])).toBe('translate(309px, 12px)');
+    expect(translate(rendered[2])).toBe('translate(12px, 196px)');
     expect(rendered[2].style.width).toBe('582px');
     expect(rendered[2].style.height).toBe('448px');
     expect(screen.getByRole('region', { name: 'KPI 1' })).toHaveTextContent('4');
@@ -101,7 +101,7 @@ describe('DashboardGrid', () => {
     render(<DashboardGrid widgets={widgets} data={data} />);
     const rendered = items();
     // 8 columns over 800 px: 86.5 px per column → the second widget at x = 4
-    expect(translate(rendered[1])).toBe('translate(406px,12px)');
+    expect(translate(rendered[1])).toBe('translate(406px, 12px)');
     expect(rendered[2].style.width).toBe('776px');
   });
 
@@ -324,7 +324,7 @@ describe('DashboardGrid', () => {
     press(root.querySelector('[data-widget-id="1"] > .react-resizable-handle-se')!);
     // Two columns wider (2 × 99 px): during the gesture the neighbour has moved and narrowed
     moveTo(1198);
-    expect(box(2)).toEqual({ transform: 'translate(804px,12px)', width: '384px' });
+    expect(box(2)).toEqual({ transform: 'translate(804px, 12px)', width: '384px' });
     expect(onLayoutChange).not.toHaveBeenCalled();
     release(1198);
     // The library reports the gesture's layout from its stop and again from its
@@ -362,10 +362,10 @@ describe('DashboardGrid', () => {
     moveTo(1198);
     // Back to the start width: the neighbour is back where it was
     moveTo(1000);
-    expect(box(2)).toEqual({ transform: 'translate(606px,12px)', width: '582px' });
+    expect(box(2)).toEqual({ transform: 'translate(606px, 12px)', width: '582px' });
     // Three columns narrower: the neighbour takes them
     moveTo(703);
-    expect(box(2)).toEqual({ transform: 'translate(309px,12px)', width: '879px' });
+    expect(box(2)).toEqual({ transform: 'translate(309px, 12px)', width: '879px' });
     release(703);
     expect(lastLg(onLayoutChange, 1)).toEqual({ x: 0, y: 0, w: 3, h: 2 });
     expect(lastLg(onLayoutChange, 2)).toEqual({ x: 3, y: 0, w: 9, h: 2 });
@@ -454,7 +454,7 @@ describe('DashboardGrid', () => {
     expect(harness.editor!.canUndo).toBe(false);
     expect(harness.editor!.dirty).toBe(false);
     // And the grid shows them back
-    expect(box(2)).toEqual({ transform: 'translate(606px,12px)', width: '582px' });
+    expect(box(2)).toEqual({ transform: 'translate(606px, 12px)', width: '582px' });
   });
 
   it('lays out without a change listener', () => {
