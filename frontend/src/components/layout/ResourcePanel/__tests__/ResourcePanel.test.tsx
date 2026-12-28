@@ -121,7 +121,8 @@ describe('ResourcePanel', () => {
       render(<ResourcePanel />);
       expect(card('Bob Brown')).toHaveTextContent('Weekend');
       expect(card('Bob Brown')).not.toHaveTextContent('%');
-      expect(within(card('Bob Brown')).getByText('Weekend')).toHaveStyle({ color: 'var(--text-muted)' });
+      // The declared token, not the computed colour: no stylesheet defines the token in a test
+      expect(within(card('Bob Brown')).getByText('Weekend').style.color).toBe('var(--text-muted)');
 
       fireEvent.click(screen.getByRole('button', { name: 'Equipment' }));
       expect(card('Bioreactor 50L')).toHaveTextContent('100%');

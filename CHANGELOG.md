@@ -5,6 +5,11 @@ All notable changes to Milestone Planner are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.7.4] - 2026-12-28
+
+### Security
+- Updated `jsdom`, the simulated browser the frontend tests run in, to a release that no longer depends on a version of the HTML parser `parse5` flagged by a newly published advisory (denial of service on crafted markup). Both are used only to test the application, never at runtime, so the shipped application was not affected.
+
 ## [2.7.3] - 2026-12-21
 
 ### Security
